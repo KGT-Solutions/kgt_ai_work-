@@ -1,18 +1,18 @@
-import { Card, Pill, Button, IconCheck, IconCalendar, IconFile, IconPhone, IconLink } from '..';
+import { Card, Pill, Button, IconCalendar, IconFile, IconPhone, IconLink } from '..';
 
 // "Templates for fertility clinics" — a grid of starter actions.
 // props: templates [{ id, icon, title, status:'added'|'draft'|'add' }], onAdd
 const ICONS = { calendar: IconCalendar, file: IconFile, phone: IconPhone, link: IconLink };
 
 function Status({ status, onAdd }) {
-  if (status === 'added') return <span className="flex items-center gap-1 orb-small text-orb-secondary"><IconCheck size={13} />Added</span>;
+  if (status === 'added') return <Button variant="primary" size="sm">Active</Button>;
   if (status === 'draft') return <Pill tone="neutral">Draft</Pill>;
   return <Button size="sm" onClick={onAdd}>Add</Button>;
 }
 
 export default function TemplatesCard({ templates = [], onAdd }) {
   return (
-    <Card title="Templates for fertility clinics" subtitle="Pick one and change what you need. Setup is a choice, not a build.">
+    <Card title="Templates for the user action" subtitle="Pick one and change what you need. Setup is a choice, not a build.">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {templates.map((t) => {
           const Icon = ICONS[t.icon] || IconCalendar;

@@ -9,28 +9,15 @@ import { TemplatesCard, IntegrationsCard, ActionsTable, EditActionDrawer } from 
 
 const DATA = {
   templates: [
-    { id: 'book', icon: 'calendar', title: 'Book a consultation', status: 'added' },
-    { id: 'price', icon: 'file', title: 'Send a price guide', status: 'added' },
-    { id: 'callback', icon: 'phone', title: 'Request a call back', status: 'added' },
-    { id: 'emi', icon: 'link', title: 'Apply for EMI', status: 'draft' },
-    { id: 'estimate', icon: 'calendar', title: 'Get a cost estimate', status: 'add' },
-    { id: 'tour', icon: 'calendar', title: 'Book a clinic tour', status: 'add' }
+    { id: 'book', icon: 'calendar', title: 'Book a consultation', status: 'added' }
   ],
   integrations: [
     { id: 'zoho', icon: 'crm', name: 'Zoho CRM', desc: 'Connected · leads go to Sanvi’s .in account', connected: true },
-    { id: 'email', icon: 'mail', name: 'Email', desc: 'Connected · frontdesk@sanvifertility.in', connected: true },
-    { id: 'gcal', icon: 'calendar', name: 'Google Calendar', desc: 'Connected · 3 branch calendars', connected: true },
-    { id: 'whatsapp', icon: 'chat', name: 'WhatsApp Business', desc: 'Not connected. Until it is, “Talk to a person” goes by email.', connected: false }
+    { id: 'email', icon: 'mail', name: 'Email', desc: 'Connected · frontdesk@sanvifertility.in', connected: true }
   ],
   actions: [
-    { id: 'a1', icon: 'calendar', title: 'Book a first consultation', triggers: '“book an appointment”, “see a doctor”, “first visit”', happens: 'Books a slot in the branch calendar. Adds the lead to Zoho CRM.', stat: '58 booked', on: true },
-    { id: 'a2', icon: 'file', title: 'Send the IVF price guide', triggers: '“IVF cost”, “packages”, “how much”', happens: 'Emails the PDF to the visitor. Adds the lead to Zoho CRM.', stat: '71 sent', on: true },
-    { id: 'a3', icon: 'phone', title: 'Request a call back', triggers: '“call me”, “talk on the phone”', happens: 'Emails the front desk. Adds the lead to Zoho CRM.', stat: '64 requests', on: true },
-    { id: 'a4', icon: 'mail', title: 'Leave an email', badge: { label: 'Built in · live', tone: 'tint' }, triggers: 'A visitor types an email address in the chat', happens: 'Saves a lead. The visitor gets a confirmation email.', stat: '15 leads', on: true },
-    { id: 'a5', icon: 'user', title: 'Talk to a person', badge: { label: 'Built in · live', tone: 'tint' }, triggers: '“talk to someone”, “human”, “call the clinic”', happens: 'Sends the chat and details to the front desk by email.', stat: '4 handoffs', on: true },
-    { id: 'a6', icon: 'link', title: 'Apply for EMI', badge: { label: 'Draft · Orb won’t offer it', tone: 'neutral' }, triggers: '“EMI”, “pay in instalments”', happens: 'Opens sanvifertility.in/emi with name and phone filled in.', stat: '—', on: false }
-  ],
-  footerNote: 'Patient enquiries this week: 208 = 58 booked + 71 price guides + 64 call backs + 15 emails, the same 208 as on Overview. Handoffs aren’t counted as enquiries.'
+    { id: 'a1', icon: 'calendar', title: 'Book a first consultation', triggers: '“book an appointment”, “see a doctor”, “first visit”', happens: 'Books a slot in the branch calendar. Adds the lead to Zoho CRM.', stat: '58 booked', on: true }
+  ]
 };
 
 export default function ActionsPage() {
@@ -58,7 +45,7 @@ export default function ActionsPage() {
             <IntegrationsCard integrations={DATA.integrations} />
           </div>
 
-          <ActionsTable subtitle="5 on, 1 draft · last 7 days" actions={actions} footerNote={DATA.footerNote} onToggle={toggle} onEdit={openEdit} />
+          <ActionsTable subtitle="1 on · last 7 days" actions={actions} onToggle={toggle} />
         </div>
       </OrbShell>
 
