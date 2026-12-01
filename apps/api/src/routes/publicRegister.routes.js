@@ -114,6 +114,7 @@ const MAX_TITLE_LEN = 200;
 const MAX_CONTENT_LEN = 20000; // per page — a hard ceiling regardless of what the client claims it sent
 
 const MAX_SOURCE_URL_LEN = 2048;
+const MAX_SOURCE_FILE_LEN = 255;
 const MIN_PASSWORD_LEN = 10;
 
 function makeSlug(name) {
@@ -172,13 +173,23 @@ function normalizePages(rawPages) {
     if (!category.ok) return { ok: false, error: category.error };
     const botScope = parseBotScope(p?.botScope);
     if (!botScope.ok) return { ok: false, error: botScope.error };
-    const sourceUrl = typeof p?.sourceUrl === 'string' && hostOf(p.sourceUrl) ? p.sourceUrl.slice(0, MAX_SOURCE_URL_LEN) : null;
+    // Only a web page counts as a source: hostOf alone also accepts
+    // "javascript://host/%0A…", which the dashboards render as a clickable
+    // "Page" / "Open page" link — including in the KGT staff console.
+    const sourceUrl = typeof p?.sourceUrl === 'string' && /^https?:\/\//i.test(p.sourceUrl.trim()) && hostOf(p.sourceUrl.trim())
+      ? p.sourceUrl.trim().slice(0, MAX_SOURCE_URL_LEN) : null;
+    const sourceFile = !sourceUrl && typeof p?.sourceFile === 'string' && p.sourceFile.trim() ? p.sourceFile.trim().slice(0, MAX_SOURCE_FILE_LEN) : null;
     const page = {
       title: String(p?.title || '').trim().slice(0, MAX_TITLE_LEN),
       content: String(p?.content || '').trim().slice(0, MAX_CONTENT_LEN),
       category: category.value,
       botScope: botScope.value,
-      sourceUrl
+      sourceUrl,
+      // Where it came from (services/shared/docSource.js): a crawled page, an
+      // uploaded file's section, or an entry typed in the wizard.
+      origin: sourceUrl ? 'website' : sourceFile ? 'file' : 'written',
+      sourceFile,
+      addedVia: 'signup'
     };
     if (page.title && page.content) valid.push(page);
   }
@@ -424,7 +435,8 @@ router.post('/complete', async (req, res) => {
           data: { name: companyName, slug: makeSlug(companyName), industryLabel, signupEmail: email, botPreference: effectiveBotPreference, businessCategory: businessCategory.value }
         });
         const { key } = await issueApiKey(tx, tenant.id, 'Website widget');
-        await tx.tenantDocument.createMany({ data: pages.map((p) => ({ tenantId: tenant.id, ...p })) });
+        // authorName: the person signing up added every page in the wizard.
+        await tx.tenantDocument.createMany({ data: pages.map((p) => ({ tenantId: tenant.id, ...p, authorName: (contactName || email).slice(0, 120) })) });
         if (consentHost) {
           await tx.tenantConsent.create({
             data: { tenantId: tenant.id, ...crawlConsentRecord({ url: String(consent.url), email, req }) }

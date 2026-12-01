@@ -15,6 +15,18 @@ describe('publicRegister: normalizePages intelligent cap', () => {
     assert.deepEqual(r.pages.map((p) => p.title), ['A', 'B', 'C']);
   });
 
+  test('only an http(s) address is kept as a source link (no javascript: links into the dashboards)', () => {
+    const r = normalizePages([
+      page('Js', 'javascript://example.com/%0Aalert(document.cookie)'),
+      page('Data', 'data://example.com/x'),
+      page('Web', '  https://shop.example/a  ')
+    ]);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.pages.map((p) => [p.title, p.sourceUrl, p.origin]), [
+      ['Js', null, 'written'], ['Data', null, 'written'], ['Web', 'https://shop.example/a', 'website']
+    ]);
+  });
+
   test('drops pages without both a title and content', () => {
     const r = normalizePages([page('A', 'https://x.example/a'), { title: '', content: 'x' }, { title: 'B', content: '' }]);
     assert.equal(r.discovered, 1);

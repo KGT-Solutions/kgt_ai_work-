@@ -16,7 +16,9 @@ const router = express.Router();
 // Sending is an outbound email from our own address: per IP, and per
 // recipient on top of the 60s resend cooldown, so the form can't be used to
 // flood someone's inbox.
-const isSendIpLimited = createIpRateLimiter({ name: 'otp-send-ip', max: 5, windowMs: 15 * 60 * 1000 });
+// OTP_SEND_IP_MAX only exists for the e2e stack, which signs every test's
+// company up from one IP; production keeps 5.
+const isSendIpLimited = createIpRateLimiter({ name: 'otp-send-ip', max: Number(process.env.OTP_SEND_IP_MAX) || 5, windowMs: 15 * 60 * 1000 });
 const isSendEmailLimited = createIpRateLimiter({ name: 'otp-send-email', max: 5, windowMs: 60 * 60 * 1000 });
 // Guessing is also capped per code (5 attempts); this bounds it per IP across codes.
 const isVerifyIpLimited = createIpRateLimiter({ name: 'otp-verify-ip', max: 20, windowMs: 15 * 60 * 1000 });
