@@ -6,10 +6,10 @@ const { signIn } = require('../support/ui');
 
 // Scenario 4 — website visitors chat through the public widget API (as the
 // embedded widget does, with the company's API key), and the team works the
-// results in Leads & Summaries:
-//   A  support, "Do you ship to Mars?" twice   handoff alert, sent once (throttled); ended -> summarized now
-//   B  sales, demo request + email             lead + lead alert replying to the visitor
-//   C  support, a question the docs answer     never ended -> summarized by the idle worker
+// results in Conversations, Leads and Knowledge › Improvements:
+//   A  support, "Do you ship to Mars?" twice   handoff alert, sent once (throttled); ended, summarized only on request
+//   B  sales, demo request + email             lead + lead alert replying to the visitor; lead summary written at capture
+//   C  support, a question the docs answer     never summarized (no automatic summaries)
 // Team alerts go to the signup email (no team address set), caught by Mailpit.
 
 async function widgetChat(company, body) {
@@ -47,7 +47,7 @@ test('visitor chats become alerts, session summaries and improvement items', asy
     await widgetChat(company, { botType: 'support', query: 'Do you ship to Jupiter then?', sessionId: s.a });
     await page.waitForTimeout(3_000); // alerts are sent in the background: give a second one time to (not) arrive
     expect(await countEmails(company.email, HANDOFF_ALERT)).toBe(1);
-    await endSession(company, s.a); // the widget's "page closed" signal: summarized now
+    await endSession(company, s.a); // the widget's "page closed" signal: marked ended, no AI call
   });
 
   await test.step('visitor B books a demo and leaves an email: the team gets a lead alert that replies to them', async () => {
@@ -71,52 +71,68 @@ test('visitor chats become alerts, session summaries and improvement items', asy
     expect(await countEmails(company.email, /low-confidence answer/)).toBe(0);
   });
 
-  await test.step('Sessions: every conversation is listed with its AI summary (ended, lead and idle paths)', async () => {
+  await test.step('Conversations: each chat opens in its own space with its session ID; no summary until asked', async () => {
     await signIn(page, company);
-    await page.getByRole('link', { name: /Leads & Summaries/ }).click();
-    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Sessions' }).click();
-    await expect(page).toHaveURL(/view=sessions/);
-    for (const id of [s.a, s.b, s.c]) {
-      const row = page.getByRole('button', { name: new RegExp(short(id)) });
-      await expect(async () => {
-        await page.reload();
-        await expect(row.getByText(/Wants a product demo/)).toBeVisible({ timeout: 2_000 });
-      }).toPass({ timeout: 45_000 });
+    await page.getByRole('link', { name: /^Conversations/ }).click();
+    await page.getByRole('button', { name: /Support agent/ }).click();
+    await expect(page).toHaveURL(/agent=support/);
+    const rowA = page.getByRole('button', { name: new RegExp(short(s.a)) });
+    await expect(rowA.getByText('Support bot')).toBeVisible();
+    await expect(page.getByRole('button', { name: new RegExp(short(s.c)) })).toBeVisible();
+
+    await rowA.click();
+    await expect(page).toHaveURL(new RegExp(`session=${s.a}`));
+    const panel = page.getByRole('complementary', { name: 'Session' });
+    await expect(panel.getByText(s.a, { exact: true })).toBeVisible(); // the full session ID, beside the chat
+    await expect(page.getByText('Do you ship to Mars?')).toBeVisible(); // the chat itself, open on the page
+    await expect(page.getByText(/Low confidence · 0%/).first()).toBeVisible();
+    // A ended, but nothing was summarized on its own and no summary is shown: just the button.
+    await expect(panel.getByRole('button', { name: /AI summary/ })).toBeVisible();
+    await expect(panel.getByText('Intent', { exact: true })).toHaveCount(0);
+  });
+
+  await test.step('clicking "AI summary" writes the summary for that chat only', async () => {
+    const panel = page.getByRole('complementary', { name: 'Session' });
+    await panel.getByRole('button', { name: /AI summary/ }).click();
+    for (const label of ['Intent', 'Key questions', 'Outcome', 'Follow-up actions']) {
+      await expect(panel.getByText(label, { exact: true })).toBeVisible({ timeout: 30_000 });
     }
+    await expect(panel.getByRole('button', { name: /Rewrite/ })).toBeVisible();
+    // Reopening the chat hides it again until asked; asking again shows the stored one.
+    await page.getByRole('button', { name: /All support agent conversations/ }).click();
+    await expect(page.getByText(/Wants a product demo/)).toHaveCount(0); // no summaries in the list
+    await page.getByRole('button', { name: new RegExp(short(s.a)) }).click();
+    await expect(panel.getByText('Intent', { exact: true })).toHaveCount(0);
+    await panel.getByRole('button', { name: /AI summary/ }).click();
+    await expect(panel.getByText('Intent', { exact: true })).toBeVisible();
+  });
+
+  await test.step("a lead's chat: the summary written at capture shows on click, and the lead can be marked contacted", async () => {
+    // From the open chat: back to the support list, then back to the agent picker.
+    await page.getByRole('button', { name: /All support agent conversations/ }).click();
+    await page.getByRole('button', { name: /All agents/ }).click();
+    await page.getByRole('button', { name: /Sales agent/ }).click();
     const rowB = page.getByRole('button', { name: new RegExp(short(s.b)) });
     await expect(rowB.getByText(prospect)).toBeVisible(); // the visitor's identifier is their email once they leave one
-    await expect(rowB.getByText('Sales bot')).toBeVisible();
-    await expect(page.getByRole('button', { name: new RegExp(short(s.a)) }).getByText('Support bot')).toBeVisible();
+    await rowB.click();
+    const panel = page.getByRole('complementary', { name: 'Session' });
+    await expect(panel.getByText('Intent', { exact: true })).toHaveCount(0);
+    await panel.getByRole('button', { name: /AI summary/ }).click();
+    await expect(panel.getByText('Intent', { exact: true })).toBeVisible(); // written at capture for the lead alert
+    await panel.getByRole('button', { name: 'Mark contacted' }).click();
+    await expect(panel.getByRole('button', { name: 'Mark as new' })).toBeVisible();
   });
 
-  await test.step('opening a session shows the structured summary first, the raw chat only on request', async () => {
-    await page.getByRole('button', { name: new RegExp(short(s.a)) }).click();
-    const drawer = page.getByRole('dialog', { name: 'Conversation' });
-    await expect(page).toHaveURL(new RegExp(`session=${s.a}`));
-    for (const label of ['Intent', 'Key questions', 'Outcome', 'Follow-up actions']) {
-      await expect(drawer.getByText(label, { exact: true })).toBeVisible();
-    }
-    await expect(drawer.getByText('Do you ship to Mars?')).toHaveCount(0);
-    await drawer.getByRole('button', { name: /View full transcript \(4 messages\)/ }).click();
-    await expect(drawer.getByText('Do you ship to Mars?')).toBeVisible();
-    await expect(drawer.getByText(/Low confidence · 0%/).first()).toBeVisible();
-    await drawer.getByRole('button', { name: /Hide full transcript/ }).click();
-    await expect(drawer.getByText('Do you ship to Mars?')).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await expect(drawer).toHaveCount(0);
-  });
-
-  await test.step("a session's lead can be marked contacted from the session", async () => {
-    await page.getByRole('button', { name: new RegExp(short(s.b)) }).click();
-    const drawer = page.getByRole('dialog', { name: 'Conversation' });
-    await drawer.getByRole('button', { name: 'Mark contacted' }).click();
-    await expect(drawer.getByRole('button', { name: 'Mark as new' })).toBeVisible();
-    await drawer.getByRole('button', { name: 'Close' }).click();
+  await test.step('an old Sessions link lands on that chat in Conversations', async () => {
+    await page.goto(`/dashboard/leads?view=sessions&session=${s.a}`);
+    await expect(page).toHaveURL(new RegExp(`/dashboard/conversations\\?session=${s.a}`));
+    await expect(page.getByRole('complementary', { name: 'Session' }).getByText(s.a, { exact: true })).toBeVisible();
   });
 
   await test.step('Improvements lists the weak answers with the question behind each', async () => {
-    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Improvements' }).click();
-    await expect(page).toHaveURL(/view=improvements/);
+    await page.getByRole('link', { name: /^Documents/ }).click();
+    await page.getByRole('radiogroup', { name: 'Section' }).getByRole('radio', { name: 'Improvements' }).click();
+    await expect(page).toHaveURL(/tab=improvements/);
     const card = page.locator('li', { hasText: short(s.a) }).first();
     await expect(card.getByText('Do you ship to Mars?')).toBeVisible();
     await expect(card.getByText('Do you ship to Jupiter then?')).toBeVisible();
