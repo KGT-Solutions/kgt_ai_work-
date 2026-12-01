@@ -1,22 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Button, Input, Segmented } from '../ui';
+import { Button, Input } from '../ui';
 import { useToast } from '../ui/toast';
 import { IconMail } from '../ui/icons';
 import LeadsPanel from './LeadsPanel';
-import SessionsPanel from './SessionsPanel';
-import ImprovementsPanel from './ImprovementsPanel';
+import { SessionDrawer } from './SessionDetails';
 
-// Leads & Summaries: the Leads view (visitors who left an email), the
-// Sessions view (every conversation, summarized) and the Improvements view
-// (conversations where a bot missed: a weak or no knowledge-base answer), plus who on the team
-// gets the alert emails. The open view and session live in the URL
-// (?view=sessions&session=<id>), so an alert email's link and the back
-// button land in the right place. Used by the client dashboard and the
-// staff console's tenant page.
-
-const VIEWS = [{ value: 'leads', label: 'Leads' }, { value: 'sessions', label: 'Sessions' }, { value: 'improvements', label: 'Improvements' }];
-const VIEW_IDS = VIEWS.map((v) => v.value);
+// Leads & Summaries: visitors who left an email, each with the AI summary
+// written when the lead came in, plus who on the team gets the alert emails.
+// A lead's "Open session" opens its conversation in a drawer; the open session
+// lives in the URL (?session=<id>) so the back button closes it. Used by the
+// client dashboard and the staff console's tenant page.
+//
+// Every conversation (with its session ID and on-demand AI summary) lives in
+// Conversations (pages/dashboard/conversations.js); Improvements lives in the
+// Knowledge section (pages/dashboard/documents.js?tab=improvements).
 
 function AlertRecipients({ ws }) {
   const toast = useToast();
@@ -69,29 +67,35 @@ function AlertRecipients({ ws }) {
 
 export default function LeadsAndSummaries({ ws }) {
   const router = useRouter();
-  const view = VIEW_IDS.includes(router.query.view) ? router.query.view : 'leads';
   const openSession = typeof router.query.session === 'string' ? router.query.session : null;
+  const onDashboard = !!router.pathname?.startsWith('/dashboard');
 
-  const setQuery = useCallback((changes) => {
-    const query = { ...router.query, ...changes };
-    for (const k of Object.keys(query)) if (query[k] == null) delete query[k];
+  // Older links point at views that moved: ?view=improvements → Knowledge ›
+  // Improvements, ?view=sessions → Conversations (same session open).
+  const movedTo = !onDashboard ? null
+    : router.query.view === 'improvements' ? { pathname: '/dashboard/documents', query: { tab: 'improvements', ...(openSession ? { session: openSession } : {}) } }
+      : router.query.view === 'sessions' ? { pathname: '/dashboard/conversations', query: openSession ? { session: openSession } : {} }
+        : null;
+  const movedKey = movedTo ? JSON.stringify(movedTo) : null;
+  useEffect(() => {
+    if (movedKey) router.replace(JSON.parse(movedKey));
+  }, [movedKey, router]);
+
+  const setSession = useCallback((id) => {
+    const query = { ...router.query, session: id };
+    if (!id) delete query.session;
     router.push({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
   }, [router]);
+  const close = useCallback(() => setSession(null), [setSession]);
 
-  const setView = (v) => setQuery({ view: v === 'leads' ? null : v, session: null });
-  // A session opens over the current view; from Leads (no drawer there) it opens in Sessions.
-  const onOpenChange = useCallback(
-    (id) => setQuery({ view: view === 'leads' ? 'sessions' : view, session: id }),
-    [setQuery, view]
-  );
+  // Don't flash (or fetch) the Leads view while forwarding an old link.
+  if (movedTo) return null;
 
   return (
     <div className="space-y-4">
-      <Segmented label="View" options={VIEWS} value={view} onChange={setView} />
       <AlertRecipients ws={ws} />
-      {view === 'leads' && <LeadsPanel ws={ws} onOpenSession={onOpenChange} />}
-      {view === 'sessions' && <SessionsPanel ws={ws} openId={openSession} onOpenChange={onOpenChange} />}
-      {view === 'improvements' && <ImprovementsPanel ws={ws} openId={openSession} onOpenChange={onOpenChange} />}
+      <LeadsPanel ws={ws} onOpenSession={setSession} />
+      {openSession && <SessionDrawer ws={ws} sessionId={openSession} onClose={close} />}
     </div>
   );
 }

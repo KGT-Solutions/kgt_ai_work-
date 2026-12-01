@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { cx } from '../ui';
 import { IconChevronDown } from '../ui/icons';
 import { chatImageUrl } from '../../lib/api';
+import { AnswerSources } from './DocSource';
 
-// Pieces shared by the Leads and Sessions views of Leads & Summaries.
+// Pieces shared by Leads, Conversations and the session drawer.
 
 export const BOTS = {
   sales: { label: 'Sales bot', tone: 'green' },
@@ -121,6 +122,8 @@ export function Transcript({ messages, showMeta = false, tenantId = null, classN
             </span>
             {m.content}
             <MessageImages imageKeys={m.imageKeys} tenantId={tenantId} />
+            {/* Where the answer came from (tenant-only review data). */}
+            {showMeta && m.role === 'assistant' && <AnswerSources sources={m.sources} />}
           </li>
         );
       })}

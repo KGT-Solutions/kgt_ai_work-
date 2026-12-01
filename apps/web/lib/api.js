@@ -254,6 +254,9 @@ function workspace(base, auth) {
     // The websites allowed to use a key from a browser; [] allows any.
     setApiKeyOrigins: (keyId, allowedOrigins) => r(`/api-keys/${enc(keyId)}`, { method: 'PATCH', body: { allowedOrigins } }),
     chat: (payload) => r('/chat', { method: 'POST', body: payload }),
+    // Sandbox submission of the in-chat connect form from the dashboard tester —
+    // validated like the real one but writes nothing (sandbox). { ok, kind, sandbox }.
+    chatForm: (payload) => r('/chat/form', { method: 'POST', body: payload }),
     // Voice input: POST an audio blob, get back { text, language } from Groq Whisper.
     transcribe: (blob, filename = 'voice.webm') => {
       const formData = new FormData();
@@ -344,6 +347,8 @@ function workspace(base, auth) {
       return downloadCsv(`${base}/sessions/export.csv${qs ? `?${qs}` : ''}`, auth);
     },
     exportSessionCsv: (id) => downloadCsv(`${base}/sessions/${enc(id)}/export.csv`, auth),
+    // How many conversations each agent has: { sales, support, total }.
+    sessionCounts: () => r('/sessions/counts'),
     // One conversation: its summary, leads and every message, oldest first.
     getSession: (id) => r(`/sessions/${enc(id)}`),
     summarizeSession: (id) => r(`/sessions/${enc(id)}/summarize`, { method: 'POST' }),
@@ -369,8 +374,13 @@ function workspace(base, auth) {
     // Who gets lead and needs-attention alerts: { teamEmail, recipients, lowConfidenceBelow }
     getNotifications: () => r('/notifications'),
     updateNotifications: (teamEmail) => r('/notifications', { method: 'PATCH', body: { teamEmail } }),
+    // Public, visitor-facing contact emails shown in the in-chat connect form
+    // ("Book consultancy" / "Raise a ticket"): { salesContactEmail, supportContactEmail }.
     getUsage: () => r('/usage'),
     getDailyUsage: (days = 30) => r(`/usage/daily?days=${days}`),
+    // "When visitors chat": questions by weekday × hour. tz = the browser's zone,
+    // used only when the company has no business timezone set.
+    getTraffic: ({ days = 30, bot = null, tz = null } = {}) => r(`/usage/traffic?${new URLSearchParams({ days: String(days), ...(bot ? { bot } : {}), ...(tz ? { tz } : {}) })}`),
     // Readiness audit: run now (saved), or read the saved one: { report, stale, running }
     runReadinessAudit: () => r('/preflight-audit', { method: 'POST' }),
     getReadiness: () => r('/readiness'),
@@ -381,10 +391,17 @@ function workspace(base, auth) {
     getKnowledgeDistribution: () => r('/knowledge/distribution'),
     // Which bots the company deploys: 'support' | 'sales' | 'both'
     setBotPreference: (botPreference) => r('/bot-preference', { method: 'PATCH', body: { botPreference } }),
-    // Guardrails config (scaffold): { maxMessages, windowSeconds, limitMessage,
-    // spamCheckEnabled, blockedCountries, imagesEnabled }.
+    // Guardrails config: { maxMessages, windowSeconds, limitMessage,
+    // spamCheckEnabled, blockedCountries, voiceMonthlyMinutes, … }.
     getGuardrails: () => r('/guardrails'),
-    updateGuardrails: (patch) => r('/guardrails', { method: 'PATCH', body: patch })
+    updateGuardrails: (patch) => r('/guardrails', { method: 'PATCH', body: patch }),
+    // Plan-gated chat features (dashboard → Guardrails). Returns
+    // { imageUpload, voiceInput, speechToSpeech, entitlements:{…}, preferences:{…} }.
+    // entitlements are read-only (operator-controlled); updateFeatures changes only
+    // the tenant's own on/off preferences (imagesEnabled / voiceInputEnabled /
+    // speechToSpeechEnabled) and returns the recomputed effective state.
+    getFeatures: () => r('/features'),
+    updateFeatures: (patch) => r('/features', { method: 'PATCH', body: patch })
   };
 }
 

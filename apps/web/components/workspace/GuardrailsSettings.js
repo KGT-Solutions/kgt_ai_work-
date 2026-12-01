@@ -2,21 +2,32 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, Card, CardHeader, Checkbox, Field, Input, Skeleton } from '../ui';
 import { useToast } from '../ui/toast';
 import { IconLock, IconX } from '../ui/icons';
+import ChatFeaturesPanel from './ChatFeaturesPanel';
 
-// Minimal console for the Guardrails scaffold: read/write the one TenantGuardrails
-// row via ws.getGuardrails / updateGuardrails. Enforcement of these settings is
-// added later; this screen just persists them.
+// The tenant's Guardrails page: the plan-gated chat features first (photo
+// upload, voice input, voice conversation — each switchable only when KGT has
+// enabled it on the subscription, see services/featureAccess.js), then the one
+// TenantGuardrails row via ws.getGuardrails / updateGuardrails. The voice
+// allowance only matters with voice conversation, so it locks with it.
 
 const numOrNull = (s) => { const v = String(s).trim(); if (!v) return null; const n = Number(v); return Number.isFinite(n) ? n : NaN; };
 
 export default function GuardrailsSettings({ ws }) {
   const toast = useToast();
   const [g, setG] = useState(null);
+  const [features, setFeatures] = useState(null);
   const [saving, setSaving] = useState(false);
   const [country, setCountry] = useState('');
 
-  useEffect(() => { ws.getGuardrails().then(setG).catch((e) => toast.error(e.message)); }, [ws]);
-  if (!g) return <Skeleton className="h-96" />;
+  useEffect(() => {
+    let alive = true;
+    Promise.all([ws.getGuardrails(), ws.getFeatures()])
+      .then(([guard, feats]) => { if (alive) { setG(guard); setFeatures(feats); } })
+      .catch((e) => toast.error(e.message));
+    return () => { alive = false; };
+  }, [ws]);
+  if (!g || !features) return <Skeleton className="h-96" />;
+  const voiceEntitled = !!features.entitlements.speechToSpeech;
 
   const set = (patch) => setG((prev) => ({ ...prev, ...patch }));
   const addCountry = () => {
@@ -41,7 +52,6 @@ export default function GuardrailsSettings({ ws }) {
         limitMessage: g.limitMessage || null,
         spamCheckEnabled: !!g.spamCheckEnabled,
         blockedCountries: g.blockedCountries,
-        imagesEnabled: !!g.imagesEnabled,
         voiceMonthlyMinutes
       });
       setG(saved);
@@ -55,6 +65,8 @@ export default function GuardrailsSettings({ ws }) {
 
   return (
     <div className="space-y-6">
+      <ChatFeaturesPanel ws={ws} features={features} onChange={setFeatures} />
+
       <Card>
         <CardHeader icon={<IconLock className="h-4 w-4" />} title="Rate limit per visitor"
           description="How many messages one visitor may send in a window, and the message shown when they hit it. Leave the numbers blank for the platform default." />
@@ -74,7 +86,7 @@ export default function GuardrailsSettings({ ws }) {
 
       <Card>
         <CardHeader title="Spam detection"
-          description="Auto-pause a conversation that looks like spam. (Enforcement is added in a later step.)" />
+          description="Auto-pause a conversation that looks like spam. You can resume it from Conversations." />
         <div className="p-5">
           <Checkbox checked={!!g.spamCheckEnabled} onChange={(e) => set({ spamCheckEnabled: e.target.checked })}>
             Auto-pause conversations detected as spam
@@ -107,22 +119,18 @@ export default function GuardrailsSettings({ ws }) {
       </Card>
 
       <Card>
-        <CardHeader title="Visitor image uploads"
-          description="Master toggle for letting visitors attach a photo in chat." />
-        <div className="p-5">
-          <Checkbox checked={!!g.imagesEnabled} onChange={(e) => set({ imagesEnabled: e.target.checked })}>
-            Allow visitors to upload images
-          </Checkbox>
-        </div>
-      </Card>
-
-      <Card>
         <CardHeader title="Voice allowance"
           description="How many minutes of voice (speech-to-speech) conversations your visitors may use each month. Leave blank for the platform default, or enter 0 for unlimited. Over the limit, voice visitors are asked to type instead." />
-        <div className="p-5 sm:max-w-xs">
-          <Field label="Minutes per month">
-            <Input type="number" min="0" value={g.voiceMonthlyMinutes ?? ''} onChange={(e) => set({ voiceMonthlyMinutes: e.target.value })} placeholder="Platform default" />
-          </Field>
+        <div className="space-y-2 p-5">
+          {!voiceEntitled && (
+            <Badge tone="neutral"><IconLock className="mr-1 inline h-3 w-3" />Voice conversation is not in your plan</Badge>
+          )}
+          <div className="sm:max-w-xs">
+            <Field label="Minutes per month" htmlFor="g-voice-minutes">
+              <Input id="g-voice-minutes" type="number" min="0" value={g.voiceMonthlyMinutes ?? ''} onChange={(e) => set({ voiceMonthlyMinutes: e.target.value })}
+                placeholder="Platform default" disabled={!voiceEntitled} />
+            </Field>
+          </div>
         </div>
       </Card>
 

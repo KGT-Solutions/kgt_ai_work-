@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/router';
 import { Badge, Button, Card, CardHeader, EmptyState, Segmented, Skeleton } from '../ui';
 import { useToast } from '../ui/toast';
-import { IconAlert, IconArrowRight } from '../ui/icons';
+import { IconAlert, IconArrowRight, IconPencil, IconDocs, IconUpload } from '../ui/icons';
 import { BOTS } from './ConversationParts';
-import { SessionDrawer, shortId, visitorLabel } from './SessionsPanel';
+import { SessionDrawer, shortId, visitorLabel } from './SessionDetails';
 
 // Improvements: the conversations where a bot genuinely missed (GET
 // /improvements): a reply under 25% matching confidence
@@ -15,25 +16,84 @@ import { SessionDrawer, shortId, visitorLabel } from './SessionsPanel';
 
 const BOT_FILTERS = [{ value: 'all', label: 'All bots' }, { value: 'sales', label: 'Sales' }, { value: 'support', label: 'Support' }];
 const pct = (c) => `${Math.round(c * 100)}%`;
+// Why a reply missed (ChatMessage.missReason on the API). Only an outage or the
+// budget is called out: a plain content gap is what this whole list is about.
+// 'partial' IS a content gap, but one the score can't show (it is usually
+// high): the bot answered what it could and named what your documents lack.
+const MISS_REASONS = {
+  outage: { label: 'AI unavailable', tone: 'neutral' },
+  budget: { label: 'Budget reached', tone: 'neutral' },
+  partial: { label: 'Partly answered', tone: 'warning' }
+};
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-// Under the support gate (30%) the bot refused to answer at all.
-const scoreTone = (c) => (c < 0.3 ? 'danger' : 'warning');
+// Under the answer line (40%) the Support bot handed off instead of answering.
+const scoreTone = (c) => (c < 0.4 ? 'danger' : 'warning');
 
+// Each miss can be fixed straight away: "Edit" reveals two routes into the
+// Knowledge section — "Text" opens the Write editor seeded with this question,
+// "Upload" opens the file-upload zone — so the user never has to find the
+// section and set it up by hand. Only offered on the client dashboard, where
+// /dashboard/documents exists (the staff console uses in-page tabs instead).
 function WeakAnswer({ item }) {
+  const router = useRouter();
+  const [menu, setMenu] = useState(false);
   const bot = BOTS[item.botType];
+  const canEdit = !!router.pathname?.startsWith('/dashboard');
+  const reason = MISS_REASONS[item.missReason];
+
+  const goDocs = (docMode) => {
+    const query = { tab: 'documents', mode: docMode };
+    if (docMode === 'write' && item.question) query.question = item.question;
+    router.push({ pathname: '/dashboard/documents', query });
+  };
+
   return (
     <li className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-3 py-2.5">
       <div className="flex items-start justify-between gap-3">
         <p className="min-w-0 text-[13px] font-medium leading-relaxed text-fg">
           {item.question || <span className="font-normal italic text-fg-3">Question not recorded</span>}
         </p>
-        <Badge tone={scoreTone(item.confidence)} className="shrink-0 tabular-nums">{pct(item.confidence)}</Badge>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {reason && <Badge tone={reason.tone}>{reason.label}</Badge>}
+          <Badge tone={scoreTone(item.confidence)} className="tabular-nums">{pct(item.confidence)}</Badge>
+        </div>
       </div>
+      {item.missReason === 'partial' ? (
+        <p className="mt-1 text-[12px] text-amber-200/90">
+          Missing from your documents: <span className="font-medium">{item.missingInfo || 'part of this question'}</span>
+        </p>
+      ) : reason && (
+        <p className="mt-1 text-[11px] text-fg-3">
+          {item.missReason === 'outage'
+            ? 'Not a content gap: the AI service was down when this was asked.'
+            : 'Not a content gap: your monthly AI budget was used up when this was asked.'}
+        </p>
+      )}
       <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-fg-3">
         {!item.answered && <span className="mr-1 text-fg-2">No answer given ·</span>}
         {item.answer}
       </p>
-      {bot && <p className="mt-1 text-[11px] text-fg-3">{bot.label} · {new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>}
+      {(bot || canEdit) && (
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        {bot && <p className="text-[11px] text-fg-3">{bot.label} · {new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>}
+        {canEdit && (
+          <div className="ml-auto flex items-center gap-1.5">
+            {menu ? (
+              <>
+                <span className="text-[11px] text-fg-3">Add to knowledge:</span>
+                <Button size="sm" variant="secondary" onClick={() => goDocs('write')}><IconDocs className="h-3.5 w-3.5" /> Text</Button>
+                <Button size="sm" variant="secondary" onClick={() => goDocs('upload')}><IconUpload className="h-3.5 w-3.5" /> Upload</Button>
+                <Button size="sm" variant="ghost" onClick={() => setMenu(false)}>Cancel</Button>
+              </>
+            ) : (
+              <Button size="sm" variant="ghost" onClick={() => setMenu(true)} aria-label="Edit — add this to your knowledge">
+                <IconPencil className="h-3.5 w-3.5" /> Edit
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      )}
     </li>
   );
 }
