@@ -86,7 +86,8 @@ beforeEach(async () => {
   prisma.chatSession.create = async ({ data }) => { const s = { id: `s${sessions.length + 1}`, ...data }; sessions.push(s); return s; };
   prisma.chatSession.update = async ({ where, data }) => Object.assign(sessions.find((s) => s.id === where.id) || {}, data);
   prisma.chatSession.updateMany = async ({ where, data }) => {
-    const hit = sessions.filter((s) => s.id === where.id && s.tenantId === where.tenantId);
+    const hit = sessions.filter((s) => s.id === where.id && s.tenantId === where.tenantId &&
+      (where.summaryStatus === undefined || s.summaryStatus === where.summaryStatus));
     for (const s of hit) Object.assign(s, data);
     return { count: hit.length };
   };
@@ -113,6 +114,12 @@ beforeEach(async () => {
   prisma.supportTicket.create = async ({ data }) => { const t = { id: `t${tickets.length + 1}`, ...data }; tickets.push(t); return t; };
   prisma.supportTicket.findFirst = async ({ where }) => tickets.find((t) => matches(t, where)) || null;
   prisma.supportTicket.update = async ({ where, data }) => Object.assign(tickets.find((t) => t.id === where.id), data);
+  // ensureSupportContact claims a ticket's notification with a guarded update.
+  prisma.supportTicket.updateMany = async ({ where, data }) => {
+    const hit = tickets.filter((t) => matches(t, where));
+    for (const t of hit) Object.assign(t, data);
+    return { count: hit.length };
+  };
   prisma.usageLog.create = async () => null;
 });
 
@@ -206,11 +213,11 @@ describe('recap of the bot\'s answers', () => {
   test('a failed summary never holds up or loses the alert: it goes out without one, pointing to the dashboard', async () => {
     chat();
     generateAnswerMock.mock.mockImplementationOnce(async () => { throw new Error('LLM down'); }, 0);
-    await captureLead({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, botType: 'support', sessionId: 's1', email: 'ana@x.com' });
+    await captureLead({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, botType: 'sales', sessionId: 's1', email: 'ana@x.com' });
     await waitForBackground();
     const alert = sendMailMock.mock.calls.map((c) => c.arguments[0]).find((m) => m.label?.startsWith('lead alert'));
     assert.ok(alert, 'a lead alert was sent');
-    assert.equal(alert.subject, 'New Lead Captured from Support Bot! ana@x.com');
+    assert.equal(alert.subject, 'New Lead Captured from Sales Bot! ana@x.com');
     assert.doesNotMatch(alert.text, /AI summary:/);
     assert.match(alert.text, /AI summary of the conversation will be on the Leads & Summaries page shortly/);
     assert.equal(leads[0].summaryStatus, 'failed');
@@ -242,7 +249,7 @@ describe('captureLead', () => {
   });
 
   test('an address confirmed in the last day is not emailed again from another chat', async () => {
-    await captureLead({ tenant: TENANT, botType: 'support', sessionId: 's1', email: 'ana@x.com' });
+    await captureLead({ tenant: TENANT, botType: 'sales', sessionId: 's1', email: 'ana@x.com' });
     await waitForBackground();
     await captureLead({ tenant: TENANT, botType: 'sales', sessionId: 's2', email: 'ana@x.com' });
     await waitForBackground();
@@ -314,11 +321,11 @@ describe('email delivery failures', () => {
   test('a login failure is final: logged with the lead, not retried, not marked as sent', async () => {
     try {
       sendMailMock.mock.mockImplementationOnce(fail('auth', false), 0);
-      await captureLead({ tenant: TENANT, botType: 'support', sessionId: 's1', email: 'ana@x.com' });
+      await captureLead({ tenant: TENANT, botType: 'sales', sessionId: 's1', email: 'ana@x.com' });
       await waitForBackground();
       assert.equal(sendMailMock.mock.callCount(), 1);
       assert.equal(leads[0].confirmationSentAt, null);
-      assert.match(logs.error.join('\n'), /visitor confirmation email FAILED \(lead l1, tenant acme, support bot\): auth — giving up/);
+      assert.match(logs.error.join('\n'), /visitor confirmation email FAILED \(lead l1, tenant acme, sales bot\): auth — giving up/);
     } finally { restore(); }
   });
 
@@ -451,6 +458,23 @@ describe('summarizeLead', () => {
     assert.equal(leads[0].chatSummary, null);
     assert.equal(leads[0].fullTranscript.length, 3);
   });
+
+  test('"AI summary" on a chat with a lead: a failed lead summary ends the chat\'s spinner (pending → failed)', async () => {
+    sessions.push({ id: 's1', tenantId: TENANT.id, summary: null, summaryStatus: 'pending' });
+    generateAnswerMock.mock.mockImplementationOnce(async () => { throw new Error('upstream down'); });
+    const lead = await prisma.lead.create({ data: { tenantId: TENANT.id, botType: 'sales', sessionId: 's1', email: 'ana@x.com' } });
+    await summarizeLead(lead.id);
+    assert.equal(sessions[0].summaryStatus, 'failed', 'the panel shows "Try again" instead of spinning forever');
+  });
+
+  test('a failed re-summary leaves a summary already shown on the chat untouched', async () => {
+    sessions.push({ id: 's1', tenantId: TENANT.id, summary: 'Earlier summary', summaryStatus: 'ready' });
+    generateAnswerMock.mock.mockImplementationOnce(async () => { throw new Error('upstream down'); });
+    const lead = await prisma.lead.create({ data: { tenantId: TENANT.id, botType: 'sales', sessionId: 's1', email: 'ana@x.com' } });
+    await summarizeLead(lead.id);
+    assert.equal(sessions[0].summaryStatus, 'ready');
+    assert.equal(sessions[0].summary, 'Earlier summary');
+  });
 });
 
 describe('summary prompt', () => {
@@ -510,33 +534,83 @@ describe('through runTenantChat', () => {
     assert.equal(sendMailMock.mock.callCount(), 0);
   });
 
-  test('a visitor who leaves their email in their own words becomes a lead on either bot; the visitor and the team are both emailed', async () => {
-    const tenant = { ...TENANT, teamEmail: 'team@acme.test' };
-    for (const [botType, email] of [['sales', 'ana@x.com'], ['support', 'bo@x.com']]) {
-      sendMailMock.mock.resetCalls();
-      const sessionId = `s-${botType}`;
-      sessions.push({ id: sessionId, tenantId: TENANT.id });
-      messages.push(
-        { sessionId, role: 'user', content: 'Do you manage gated communities?', botType, createdAt: new Date(1) },
-        { sessionId, role: 'assistant', content: 'Yes, we manage over 40 gated communities in Pune.', botType, answered: true, createdAt: new Date(2) }
-      );
-      // The wording a real visitor used, which used to be acknowledged without a lead.
-      const reply = await runTenantChat({ tenant, body: { query: `it is my email- ${email.toUpperCase()}`, botType, sessionId } });
-      await waitForBackground();
+  // The stream rule (services/recordStream.js): the same visitor behaviour lands
+  // in each bot's own stream — a Lead for sales, a ticket for support — never both.
+  const leaveEmail = async (botType, email) => {
+    const sessionId = `s-${botType}`;
+    sessions.push({ id: sessionId, tenantId: TENANT.id });
+    messages.push(
+      { sessionId, role: 'user', content: 'Do you manage gated communities?', botType, createdAt: new Date(1) },
+      { sessionId, role: 'assistant', content: 'Yes, we manage over 40 gated communities in Pune.', botType, answered: true, createdAt: new Date(2) }
+    );
+    // The wording a real visitor used, which used to be acknowledged without a lead.
+    const reply = await runTenantChat({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, body: { query: `it is my email- ${email.toUpperCase()}`, botType, sessionId } });
+    await waitForBackground();
+    return { reply, sessionId, mails: sendMailMock.mock.calls.map((c) => c.arguments[0]) };
+  };
 
-      assert.equal(reply.contactCaptured, true, botType);
-      const lead = leads.find((l) => l.sessionId === sessionId);
-      assert.deepEqual({ email: lead?.email, botType: lead?.botType }, { email, botType });
-      const mails = sendMailMock.mock.calls.map((c) => c.arguments[0]);
-      const confirmation = mails.find((m) => m.to === email);
-      assert.ok(confirmation, `${botType}: the visitor got a confirmation`);
-      assert.ok(lead.confirmationSentAt, `${botType}: the confirmation is recorded on the lead`);
-      const alert = mails.find((m) => m.label?.startsWith('lead alert'));
-      assert.ok(alert, `${botType}: the team got a lead alert`);
-      assert.deepEqual(alert.to, ['team@acme.test']);
-      assert.equal(alert.replyTo, email);
-      assert.match(alert.text, new RegExp(`it is my email- ${email.toUpperCase().replace(/\./g, '\\.')}`), 'the alert quotes the chat');
-    }
+  test('sales bot: an email left in the visitor\'s own words becomes a Lead (no ticket); the visitor and the team are both emailed', async () => {
+    const email = 'ana@x.com';
+    const { reply, sessionId, mails } = await leaveEmail('sales', email);
+    assert.equal(reply.contactCaptured, true);
+    const lead = leads.find((l) => l.sessionId === sessionId);
+    assert.deepEqual({ email: lead?.email, botType: lead?.botType }, { email, botType: 'sales' });
+    assert.equal(tickets.length, 0, 'the sales bot files no ticket');
+    assert.ok(mails.find((m) => m.to === email), 'the visitor got a confirmation');
+    assert.ok(lead.confirmationSentAt, 'the confirmation is recorded on the lead');
+    const alert = mails.find((m) => m.label?.startsWith('lead alert'));
+    assert.ok(alert, 'the team got a lead alert');
+    assert.deepEqual(alert.to, ['team@acme.test']);
+    assert.equal(alert.replyTo, email);
+    assert.match(alert.text, /it is my email- ANA@X\.COM/, 'the alert quotes the chat');
+  });
+
+  test('support bot: an email left in the visitor\'s own words becomes a ticket (no Lead); the visitor and the team are both emailed, once', async () => {
+    const email = 'bo@x.com';
+    const { reply, sessionId, mails } = await leaveEmail('support', email);
+    assert.equal(reply.contactCaptured, true);
+    assert.equal(leads.length, 0, 'the support bot makes no Lead');
+    assert.equal(tickets.length, 1);
+    assert.deepEqual(
+      { kind: tickets[0].kind, botType: tickets[0].botType, contactEmail: tickets[0].contactEmail, sessionId: tickets[0].sessionId },
+      { kind: 'contact_request', botType: 'support', contactEmail: email, sessionId }
+    );
+    assert.ok(tickets[0].contactNotifiedAt instanceof Date, 'the follow-up is claimed on the ticket');
+    const confirmation = mails.find((m) => m.to === email);
+    assert.ok(confirmation, 'the visitor got the support confirmation');
+    assert.match(confirmation.subject, /Support: your request is registered/);
+    const alert = mails.find((m) => m.label?.startsWith('ticket alert'));
+    assert.ok(alert, 'the team got a ticket alert');
+    assert.equal(alert.replyTo, email);
+    assert.match(alert.text, /left their email with your Support bot/);
+    assert.equal(mails.filter((m) => m.label?.startsWith('lead alert')).length, 0, 'no lead alert for a support visitor');
+
+    // The same email again in that chat: no second ticket, no second round of emails.
+    sendMailMock.mock.resetCalls();
+    await runTenantChat({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, body: { query: `my email is ${email}`, botType: 'support', sessionId } });
+    await waitForBackground();
+    assert.equal(tickets.length, 1, 'no duplicate ticket');
+    assert.equal(sendMailMock.mock.calls.filter((c) => c.arguments[0].to === email || c.arguments[0].label?.startsWith('ticket alert')).length, 0);
+  });
+
+  test('support bot: an email stated inside a question becomes a contact ticket named after the question', async () => {
+    prisma.tenantDocument.findMany = async () => [
+      { title: 'Billing', category: 'FAQ', content: '## Invoices\n\nInvoices are emailed on the 1st of every month.' }
+    ];
+    generateAnswerMock.mock.mockImplementationOnce(async () => ({
+      text: 'Invoices are emailed on the 1st of every month.', provider: 'mock', model: 'mock-1', usage: { promptTokens: 1, completionTokens: 1 }
+    }), 0);
+    const reply = await runTenantChat({
+      tenant: { ...TENANT, teamEmail: 'team@acme.test' },
+      body: { query: 'My email is cy@x.com, when are invoices sent each month?', botType: 'support' }
+    });
+    await waitForBackground();
+    assert.match(reply.answer, /1st of every month/);
+    assert.equal(leads.length, 0);
+    assert.equal(tickets.length, 1);
+    assert.equal(tickets[0].kind, 'contact_request');
+    assert.equal(tickets[0].contactEmail, 'cy@x.com');
+    assert.match(tickets[0].query, /when are invoices sent/);
   });
 
   test('an email stated in a question is saved as a lead, and the question is still answered', async () => {

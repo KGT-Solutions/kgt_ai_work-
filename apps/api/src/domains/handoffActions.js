@@ -2,6 +2,7 @@ const prisma = require('../lib/prisma');
 const { registerAction } = require('../engine/actionRegistry');
 const { fileSupportTicket, attachContact } = require('../engine/ticketing');
 const { matchTriggerKeyword } = require('../services/escalation');
+const { streamFor } = require('../services/recordStream');
 
 // Conversational handoffs for both tenant bots, answered before retrieval
 // (engine/actionRegistry.js) so they never fall into a "can't find that"
@@ -108,9 +109,20 @@ function extractStatedEmail(query) {
 const isHumanRequest = (query) => isShort(query) && HUMAN_PATTERNS.some((re) => re.test(query));
 const isDemoRequest = (query) => isShort(query) && DEMO_PATTERNS.some((re) => re.test(query));
 
-// An email this visitor already left in this conversation, so they're not asked twice.
-async function knownContact(ctx) {
+// An email this visitor already left in this conversation, so they're not asked
+// twice. Read from the bot's own stream (services/recordStream.js): a sales
+// visitor's email is on their Lead (the sales bot files no tickets), a support
+// visitor's on their ticket.
+async function knownContact(ctx, profile) {
   if (!ctx.tenantId || !ctx.sessionId) return null;
+  if (streamFor(profile?.botType) === 'leads') {
+    const lead = await prisma.lead.findFirst({
+      where: { tenantId: ctx.tenantId, sessionId: ctx.sessionId, botType: profile.botType },
+      orderBy: { createdAt: 'desc' },
+      select: { email: true }
+    });
+    return lead?.email || null;
+  }
   const ticket = await prisma.supportTicket.findFirst({
     where: { tenantId: ctx.tenantId, sessionId: ctx.sessionId, contactEmail: { not: null } },
     orderBy: { createdAt: 'desc' },
@@ -135,8 +147,10 @@ function withEta(answer, ctx) {
 // unless this conversation already has one.
 async function handleRequest(kind, query, ctx, profile) {
   const copy = profile.handoffCopy(ctx.language); // in the UI-selected language
-  const email = await knownContact(ctx);
+  const email = await knownContact(ctx, profile);
   // The reply ETA shown to the visitor is also stored on the ticket (a snapshot).
+  // On the sales bot fileSupportTicket files nothing (recordStream): the visitor
+  // is offered the Book-consultancy form instead, which makes the Lead.
   if (profile.ticketing) await fileSupportTicket({ profile, query, ctx, kind, contactEmail: email, replyEta: etaFor(ctx) || null });
   if (email) return { answer: withEta(copy.passedOn(email), ctx), handoff: true };
   return { answer: withEta(kind === 'demo_request' ? copy.demo : copy.human, ctx), handoff: true, awaitingContact: true };
@@ -147,9 +161,12 @@ registerAction('handoff.contact', {
   run: async (query, ctx, profile) => {
     const email = extractContactEmail(query, ctx);
     const attached = await attachContact({ ctx, contactEmail: email });
-    if (!attached && profile.ticketing) {
-      // No open ticket yet (e.g. after a "could you tell me more?" reply):
-      // open one for the question that prompted it.
+    // No open ticket yet (e.g. after a "could you tell me more?" reply): open
+    // one for the question that prompted it — unless this conversation already
+    // has a ticket with this very email (the visitor re-typed it), which would
+    // only be a duplicate. On the sales bot fileSupportTicket files nothing; the
+    // email becomes a Lead in services/leads.js (services/recordStream.js).
+    if (!attached && profile.ticketing && (await knownContact(ctx, profile)) !== email) {
       await fileSupportTicket({
         profile, ctx, kind: 'contact_request', contactEmail: email,
         query: lastUserTurn(ctx) || 'Left an email in the chat'
@@ -167,7 +184,7 @@ registerAction('handoff.reply', {
   run: async (query, ctx, profile) => {
     const copy = profile.handoffCopy(ctx.language); // in the UI-selected language
     if (NO.test(query)) return { answer: copy.declined };
-    const email = await knownContact(ctx);
+    const email = await knownContact(ctx, profile);
     if (email) return { answer: withEta(copy.passedOn(email), ctx), handoff: true };
     return { answer: copy.askEmail, awaitingContact: true };
   }

@@ -69,29 +69,35 @@ const get = async (qs = '') => {
 };
 const ids = (body) => body.leads.map((l) => l.id);
 
+// Leads are the sales stream only (services/recordStream.js). p-new / p-new2
+// are legacy support leads filed before the stream rule: never listed, never counted.
 describe('GET /leads', () => {
-  test('no filter: every lead of this tenant, newest first, and never another tenant\'s', async () => {
+  test('no filter: this tenant\'s SALES leads, newest first — never a support lead, never another tenant\'s', async () => {
     const { status, body } = await get();
     assert.equal(status, 200);
-    assert.deepEqual(ids(body), ['s-new', 's-done', 'p-new', 'p-new2']);
-    assert.deepEqual(queries[0], { tenantId: TENANT_ID });
+    assert.deepEqual(ids(body), ['s-new', 's-done']);
+    assert.deepEqual(queries[0], { tenantId: TENANT_ID, botType: 'sales' });
     assert.deepEqual(body.filters, { botType: 'all', status: 'all' });
   });
 
-  test('bot and status filters go into the database query, alone and combined', async () => {
+  test('the sales scope is forced in the database query; the status filter combines with it', async () => {
     assert.deepEqual(ids((await get('?botType=sales')).body), ['s-new', 's-done']);
-    assert.deepEqual(ids((await get('?botType=support')).body), ['p-new', 'p-new2']);
-    assert.deepEqual(ids((await get('?status=NEW')).body), ['s-new', 'p-new', 'p-new2']);
+    assert.deepEqual(ids((await get('?status=NEW')).body), ['s-new']);
     assert.deepEqual(ids((await get('?status=contacted')).body), ['s-done'], 'status is case-insensitive');
-    assert.deepEqual(ids((await get('?botType=Support&status=NEW')).body), ['p-new', 'p-new2']);
-    assert.deepEqual(ids((await get('?botType=support&status=CONTACTED')).body), []);
-    assert.deepEqual(queries.at(-1), { tenantId: TENANT_ID, botType: 'support', status: 'CONTACTED' });
-    assert.deepEqual(ids((await get('?botType=all&status=all')).body).length, 4);
+    assert.deepEqual(queries.at(-1), { tenantId: TENANT_ID, botType: 'sales', status: 'CONTACTED' });
+    assert.deepEqual(ids((await get('?botType=all&status=all')).body).length, 2);
   });
 
-  test('counts cover all of the tenant\'s leads, whatever the filter', async () => {
+  test('asking for support leads (an older client) returns none, without a database read', async () => {
+    const before = queries.length;
+    assert.deepEqual(ids((await get('?botType=support')).body), []);
+    assert.deepEqual(ids((await get('?botType=Support&status=NEW')).body), []);
+    assert.equal(queries.length, before, 'no lead list query for the support stream');
+  });
+
+  test('counts cover only the tenant\'s sales leads, whatever the filter', async () => {
     const { body } = await get('?botType=sales&status=CONTACTED');
-    assert.deepEqual(body.counts, { total: 4, sales: 2, support: 2, NEW: 3, CONTACTED: 1 });
+    assert.deepEqual(body.counts, { total: 2, sales: 2, support: 0, NEW: 1, CONTACTED: 1, fromForm: 0 });
   });
 
   test('unknown filter values are rejected, not ignored', async () => {
@@ -107,9 +113,14 @@ describe('PATCH /leads/:id', () => {
   });
 
   test('marking a lead contacted moves it between the status filters', async () => {
-    assert.equal((await patch('p-new', { status: 'CONTACTED' })).status, 200);
-    assert.deepEqual(ids((await get('?status=CONTACTED')).body), ['s-done', 'p-new']);
-    assert.deepEqual(ids((await get('?status=NEW')).body), ['s-new', 'p-new2']);
+    assert.equal((await patch('s-new', { status: 'CONTACTED' })).status, 200);
+    assert.deepEqual(ids((await get('?status=CONTACTED')).body), ['s-new', 's-done']);
+    assert.deepEqual(ids((await get('?status=NEW')).body), []);
+  });
+
+  test('a legacy support lead reads as missing (not the Leads stream)', async () => {
+    assert.equal((await patch('p-new', { status: 'CONTACTED' })).status, 404);
+    assert.equal(rows.find((r) => r.id === 'p-new').status, 'NEW');
   });
 
   test('another tenant\'s lead reads as missing; a bad status is rejected', async () => {
@@ -139,6 +150,9 @@ describe('sessions', () => {
       { id: 'm1', sessionId: 'b', role: 'user', content: 'hi', createdAt: new Date(1) },
       { id: 'm2', sessionId: 'b', role: 'assistant', content: 'hello', confidence: 0.4, createdAt: new Date(2) }
     ];
+    // A sales lead on the sales conversation, and a legacy support lead (filed
+    // before the stream rule) on the support one, which must not surface.
+    rows.push({ ...lead('lead-a', TENANT_ID, 'sales', 'NEW', 1), sessionId: 'a' });
     rows.push({ ...lead('lead-b', TENANT_ID, 'support', 'NEW', 2), sessionId: 'b' });
     prisma.chatSession.findMany = async ({ where, take, cursor }) => {
       queries.push(where);
@@ -153,8 +167,8 @@ describe('sessions', () => {
   test("lists this tenant's conversations with a turn, newest first, each with its leads", async () => {
     const body = await (await fetch(`${base}/sessions`)).json();
     assert.deepEqual(body.sessions.map((s) => s.id), ['a', 'b']);
-    assert.deepEqual(body.sessions[1].leads.map((l) => l.email), ['lead-b@x.com']);
-    assert.deepEqual(body.sessions[0].leads, []);
+    assert.deepEqual(body.sessions[0].leads.map((l) => l.email), ['lead-a@x.com']);
+    assert.deepEqual(body.sessions[1].leads, [], 'a legacy support lead is not shown as a lead');
     assert.equal(body.nextCursor, null);
   });
 
@@ -168,7 +182,8 @@ describe('sessions', () => {
   test("one conversation comes with its transcript; another tenant's reads as missing", async () => {
     const body = await (await fetch(`${base}/sessions/b`)).json();
     assert.deepEqual(body.messages.map((m) => m.content), ['hi', 'hello']);
-    assert.equal(body.leads[0].id, 'lead-b');
+    assert.deepEqual(body.leads, [], 'the support conversation has no Lead (its contact is a ticket)');
+    assert.equal((await (await fetch(`${base}/sessions/a`)).json()).leads[0].id, 'lead-a');
     assert.equal((await fetch(`${base}/sessions/theirs`)).status, 404);
   });
 });
@@ -186,13 +201,17 @@ describe('improvements', () => {
       // The gate's fallback: low score, no answer.
       { id: 'a1', sessionId: 'b', role: 'assistant', content: 'Not sure.', botType: 'support', confidence: 0.21, answered: false, createdAt: at(1) },
       { id: 'u2', sessionId: 'b', role: 'user', content: 'Opening hours?', botType: 'support', createdAt: at(2) },
-      // An ordinary, correct answer: scores in the 33-50% band are normal (engine/confidence.js).
-      { id: 'a2', sessionId: 'b', role: 'assistant', content: '9 to 5.', botType: 'support', confidence: 0.44, answered: true, createdAt: at(2) },
+      // An ordinary, correct answer on the keyword + meaning scale (answerable questions score 45%+, typically ~80%).
+      { id: 'a2', sessionId: 'b', role: 'assistant', content: '9 to 5.', botType: 'support', confidence: 0.82, answered: true, createdAt: at(2) },
       { id: 'u3', sessionId: 'b', role: 'user', content: 'Enterprise pricing?', botType: 'sales', createdAt: at(3) },
-      // Retrieval found something (40%) but the model found no answer in it: a miss whatever the score.
-      { id: 'a3', sessionId: 'b', role: 'assistant', content: 'Could you rephrase?', botType: 'sales', confidence: 0.4, answered: false, createdAt: at(3) },
+      // Retrieval found something (60%) but the model found no answer in it: a miss whatever the score.
+      { id: 'a3', sessionId: 'b', role: 'assistant', content: 'Could you rephrase?', botType: 'sales', confidence: 0.6, answered: false, missReason: 'no_answer', createdAt: at(3) },
       { id: 'u4', sessionId: 'b', role: 'user', content: 'Annual billing?', botType: 'sales', createdAt: at(4) },
-      { id: 'a4', sessionId: 'b', role: 'assistant', content: 'Yes, yearly.', botType: 'sales', confidence: 0.36, answered: true, createdAt: at(4) }
+      // The sales bot (no gate) answered below the 40% answer line: a weak answer.
+      { id: 'a4', sessionId: 'b', role: 'assistant', content: 'Yes, yearly.', botType: 'sales', confidence: 0.36, answered: true, createdAt: at(4) },
+      { id: 'u5', sessionId: 'b', role: 'user', content: 'Who won the cricket world cup?', botType: 'support', createdAt: at(5) },
+      // Off-topic: ignored fully, never a gap in the documents.
+      { id: 'a5', sessionId: 'b', role: 'assistant', content: 'That is outside what I can help with.', botType: 'support', confidence: 0.12, answered: false, missReason: 'off_topic', createdAt: at(5) }
     ];
     prisma.$queryRaw = async (strings, ...values) => {
       // Prisma.sql fragments arrive as nested values; Prisma itself flattens them.
@@ -204,33 +223,34 @@ describe('improvements', () => {
     prisma.chatMessage.findMany = async ({ where }) => messages.filter((m) => where.sessionId.in.includes(m.sessionId));
   });
 
-  test('only genuine misses come back, each with the question that led to it, across both bots', async () => {
+  test('only genuine misses come back, each with the question that led to it, across both bots — never an off-topic message', async () => {
     const body = await (await fetch(`${base}/improvements`)).json();
-    assert.equal(body.below, 0.25);
+    assert.equal(body.below, 0.4, 'the 40% answer line');
     assert.equal(body.totalSessions, 1);
-    // Not the correct answers at 44% and 36%.
-    assert.deepEqual(body.sessions[0].weak.map((w) => [w.question, w.confidence, w.botType]),
-      [['Do you ship to Mars?', 0.21, 'support'], ['Enterprise pricing?', 0.4, 'sales']]);
+    // Not the correct answer at 82%, not the off-topic message.
+    assert.deepEqual(body.sessions[0].weak.map((w) => [w.question, w.confidence, w.botType, w.missReason]),
+      [['Do you ship to Mars?', 0.21, 'support', null], ['Enterprise pricing?', 0.6, 'sales', 'no_answer'], ['Annual billing?', 0.36, 'sales', null]]);
     assert.equal(body.sessions[0].lowest, 0.21);
     assert.equal(body.nextPage, null);
     assert.ok(sql.values.includes(TENANT_ID), 'scoped to this tenant');
-    assert.ok(sql.values.includes(0.25));
+    assert.ok(sql.values.includes(0.4));
     assert.match(sql.text, /m\.confidence < \? OR NOT m\.answered/, 'the database applies the same rule');
+    assert.match(sql.text, /"missReason" IS DISTINCT FROM 'off_topic'/, 'and leaves off-topic out in the database too');
   });
 
   test('the bot filter narrows the query and the answers; an unknown bot is rejected', async () => {
     const body = await (await fetch(`${base}/improvements?botType=sales`)).json();
     assert.ok(sql.values.includes('sales'));
-    assert.deepEqual(body.sessions[0].weak.map((w) => w.question), ['Enterprise pricing?']);
+    assert.deepEqual(body.sessions[0].weak.map((w) => w.question), ['Enterprise pricing?', 'Annual billing?']);
     assert.equal((await fetch(`${base}/improvements?botType=marketing`)).status, 400);
   });
 
   test('IMPROVEMENT_CONFIDENCE_BELOW moves the threshold', async () => {
-    process.env.IMPROVEMENT_CONFIDENCE_BELOW = '0.4';
+    process.env.IMPROVEMENT_CONFIDENCE_BELOW = '0.3';
     try {
       const body = await (await fetch(`${base}/improvements`)).json();
-      assert.equal(body.below, 0.4);
-      assert.deepEqual(body.sessions[0].weak.map((w) => w.id), ['a1', 'a3', 'a4']);
+      assert.equal(body.below, 0.3);
+      assert.deepEqual(body.sessions[0].weak.map((w) => w.id), ['a1', 'a3'], 'the 36% answer is no longer weak');
     } finally {
       delete process.env.IMPROVEMENT_CONFIDENCE_BELOW;
     }

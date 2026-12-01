@@ -3,19 +3,24 @@ const { logger } = require('../lib/logger');
 const { sendMail, isProduction, maskAddress } = require('./mailer');
 const { generateAnswer, isLlmConfigured, formatAttempts } = require('../engine/llmClient');
 const { logUsage } = require('../engine/usageTracking');
-const { notifyLeadCaptured } = require('./teamAlerts');
+const { notifyLeadCaptured, notifyTicketFiled } = require('./teamAlerts');
+const { syncTicketToCrm } = require('./crm/crmContact');
 const { syncLeadToCrm } = require('./crm/crmSync');
 const { emailTypeEnabled } = require('./emailConnection');
+const { canCreateLead, streamFor } = require('./recordStream');
+const { fileSupportTicket, attachContact } = require('../engine/ticketing');
 
-// Leads: a visitor who left an email in a bot conversation
+// Leads: a visitor who left an email in a SALES bot conversation
 // (domains/handoffActions.js sets contactCaptured; services/tenantChat.js
-// calls trackLeadActivity after every turn). On capture:
+// calls trackLeadActivity after every turn). Only the sales bot makes Leads
+// (services/recordStream.js): an email left with the SUPPORT bot goes to its
+// ticket instead (ensureSupportContact below), so the two never mix. On capture:
 //   1. a Lead row is saved for this conversation, bot and email;
 //   2. the visitor gets a confirmation email (sales or support wording) that
 //      recaps the answers the bot gave them in the chat;
 //   3. an LLM call condenses the conversation into a summary for the
 //      dashboard (Leads & Summaries), also copied onto the ChatSession so the
-//      Sessions view shows it without a second call (services/chatSessions.js);
+//      Conversations section shows it without a second call (services/chatSessions.js);
 //   4. the tenant's team gets a "new lead" alert with that summary
 //      (services/teamAlerts.js), sent once it's written or after
 //      ALERT_SUMMARY_WAIT_MS without it.
@@ -163,7 +168,9 @@ const sleep = (ms) => new Promise((resolve) => { const t = setTimeout(resolve, m
  * @returns {Promise<object>} the last sendMail result
  */
 async function deliver({ kind, tenant, lead, send }) {
-  const where = `lead ${lead.id}, tenant ${tenant.slug || tenant.id}, ${lead.botType} bot`;
+  // A ticket's confirmation passes its own ref ("ticket <id>") as the id.
+  const ref = String(lead.id).startsWith('ticket ') ? lead.id : `lead ${lead.id}`;
+  const where = `${ref}, tenant ${tenant.slug || tenant.id}, ${lead.botType} bot`;
   for (let attempt = 0; ; attempt++) {
     const result = await send();
     if (result.sent && result.simulated) {
@@ -226,6 +233,37 @@ async function dispatchConfirmation({ tenant, lead }) {
     return await sendConfirmation({ tenant, lead });
   } catch (err) {
     logger.error(`[leads] ERROR: visitor confirmation email FAILED (lead ${lead.id}, tenant ${tenant.slug || tenant.id}): unexpected error\n${err.stack || err.message}`);
+    return { sent: false, reason: 'exception', error: err.message };
+  }
+}
+
+/**
+ * The same visitor "thank-you / registered" confirmation captureLead sends, but
+ * for a record that isn't a Lead — the in-chat "Raise a ticket" form, which
+ * files a SupportTicket. Uses the bot's wording (sales vs support) and the
+ * tenant's own sender, and respects the visitor-confirmation toggle. There's no
+ * Lead row, so the per-address cooldown doesn't apply; the public form endpoint
+ * is rate-limited instead. Never throws.
+ * @param {{ tenant: object, botType: string, email: string, sessionId?: string|null, ref?: string }} params
+ */
+async function sendVisitorConfirmation({ tenant, botType, email, sessionId = null, ref = 'ticket' }) {
+  try {
+    if (!await emailTypeEnabled(tenant.id, 'visitorConfirmation')) {
+      logger.info(`[leads] visitor confirmation SKIPPED (${ref}, tenant ${tenant.slug || tenant.id}): confirmation emails are turned off for this tenant`);
+      return { sent: false, skipped: 'disabled-by-tenant' };
+    }
+    const recap = await loadRecap({ sessionId, tenantId: tenant.id });
+    const mail = confirmationEmail({ tenant, botType, recap });
+    return await deliver({
+      kind: 'visitor confirmation email', tenant, lead: { id: ref, botType },
+      send: () => sendMail({
+        to: email, ...mail, label: `visitor confirmation, ${ref}`,
+        tenantId: tenant.id, // the tenant's own connected account / SMTP when they have one
+        devSummary: `(${ref} confirmation, ${botType} bot, tenant ${tenant.slug}, ${recap.length} recapped answer${recap.length === 1 ? '' : 's'})`
+      })
+    });
+  } catch (err) {
+    logger.error(`[leads] ERROR: visitor confirmation email FAILED (${ref}, tenant ${tenant.slug || tenant.id}): unexpected error\n${err.stack || err.message}`);
     return { sent: false, reason: 'exception', error: err.message };
   }
 }
@@ -303,7 +341,14 @@ async function summarizeLead(leadId) {
   let lead = null;
   const fail = async (message) => {
     logger.warn(`[leads] lead ${leadId}: summary failed: ${message}`);
-    if (lead) await syncSession(lead, { summarizedAt: new Date() }); // tried: the session sweep won't retry until new messages
+    if (lead) {
+      await syncSession(lead, { summarizedAt: new Date() }); // tried: the session sweep won't retry until new messages
+      // "AI summary" in Conversations hands a chat with a lead to this
+      // summarizer after marking the chat pending. Without this the chat stayed
+      // pending forever (endless spinner, no "Try again"). Only a pending chat
+      // is flipped: a summary already shown there stays as it was.
+      await syncSession(lead, { summaryStatus: 'failed' }, { summaryStatus: 'pending' });
+    }
     return prisma.lead.update({ where: { id: leadId }, data: { summaryStatus: 'failed' } }).catch(() => null); // lead deleted mid-run
   };
 
@@ -334,11 +379,12 @@ async function summarizeLead(leadId) {
   }
 }
 
-// The lead's conversation shows the same summary in the Sessions view.
+// The lead's conversation shows the same summary in Conversations.
 // Best-effort: the lead row is what matters here.
-async function syncSession(lead, data) {
+// onlyWhere: extra conditions the session row must meet to be updated.
+async function syncSession(lead, data, onlyWhere = {}) {
   if (!lead.sessionId) return;
-  await prisma.chatSession.updateMany({ where: { id: lead.sessionId, tenantId: lead.tenantId }, data })
+  await prisma.chatSession.updateMany({ where: { id: lead.sessionId, tenantId: lead.tenantId, ...onlyWhere }, data })
     .catch((err) => logger.warn(`[leads] lead ${lead.id}: could not copy the summary to session ${lead.sessionId}: ${err.message}`));
 }
 
@@ -411,8 +457,22 @@ async function alertTeamWithSummary({ tenant, lead, summarized }) {
  * is off (testing).
  * @param {{ tenant: object, botType: 'support'|'sales', sessionId: string|null, email: string }} params
  */
-async function captureLead({ tenant, botType, sessionId, email, alertTeam = true }) {
+async function captureLead({ tenant, botType, sessionId, email, alertTeam = true, name = null, phone = null, message = null, source = null }) {
+  // Leads are the sales stream only (services/recordStream.js). A caller that
+  // asks for a support lead is a bug — refuse it rather than mix the panels.
+  if (!canCreateLead(botType)) {
+    logger.warn(`[leads] refused to create a ${botType} lead (tenant ${tenant.slug || tenant.id}): only the sales bot makes Leads`);
+    return null;
+  }
   const where = { tenantId: tenant.id, botType, sessionId, email };
+  // The "Book consultancy" in-chat form (source 'consultancy_form') carries the
+  // visitor's name, phone and typed requirement; an email left in chat leaves
+  // them null and `source` defaults to 'chat'.
+  const extra = {};
+  if (name != null) extra.name = name;
+  if (phone != null) extra.phone = phone;
+  if (message != null) extra.message = message;
+  if (source != null) extra.source = source;
   // Find-or-create without a race: the unique index on these four fields
   // (schema.prisma Lead) decides, not the find. Two simultaneous captures used
   // to both find nothing and both insert — two leads, two team alerts, two CRM
@@ -422,13 +482,18 @@ async function captureLead({ tenant, botType, sessionId, email, alertTeam = true
   let lead = existing;
   if (!lead) {
     try {
-      lead = await prisma.lead.create({ data: where });
+      lead = await prisma.lead.create({ data: { ...where, ...extra } });
     } catch (err) {
       if (err?.code !== 'P2002') throw err;
       existing = await prisma.lead.findFirst({ where });
       if (!existing) throw err; // the winning row is gone too: surface the conflict
       lead = existing;
     }
+  }
+  // A form submission on a conversation that already left this email in chat:
+  // enrich the existing row with the details the form added.
+  if (existing && Object.keys(extra).length) {
+    lead = await prisma.lead.update({ where: { id: lead.id }, data: extra }).catch(() => lead);
   }
 
   if (!existing || confirmationCooldownMs() === 0) {
@@ -450,14 +515,17 @@ async function captureLead({ tenant, botType, sessionId, email, alertTeam = true
   // The dispatcher (services/crm/crmSync.js) routes to the connected provider; a
   // repeat visitor is de-duplicated inside the CRM.
   if (!existing) {
+    // extra (name/phone) maps to the CRM's own contact fields (services/crm/*Sync.js).
+    const crmExtra = { ...(lead.name ? { name: lead.name } : {}), ...(lead.phone ? { phone: lead.phone } : {}), ...(lead.source ? { source: lead.source } : {}) };
     Promise.resolve(summarized)
-      .then((sum) => syncLeadToCrm({ tenant, lead, summary: sum?.chatSummary || null }))
+      .then((sum) => syncLeadToCrm({ tenant, lead, summary: sum?.chatSummary || null, extra: crmExtra }))
       .catch((err) => logger.warn(`[leads] CRM sync dispatch failed (lead ${lead.id}): ${err.message}`));
     // Fan the new lead out to the tenant's webhooks / Google Sheets (Feature 8),
     // once the summary is ready so a synced row/payload can carry it.
     Promise.resolve(summarized)
       .then((sum) => emitIntegrationEvent(tenant.id, 'lead.created', {
         leadId: lead.id, email: lead.email, botType: lead.botType, sessionId: lead.sessionId,
+        name: lead.name || null, phone: lead.phone || null, message: lead.message || null, source: lead.source || 'chat',
         summary: sum?.summaryStatus === 'ready' ? sum.chatSummary : null
       }))
       .catch(() => {});
@@ -465,18 +533,120 @@ async function captureLead({ tenant, botType, sessionId, email, alertTeam = true
   return lead;
 }
 
+// ── Support contacts: the Tickets-stream counterpart of captureLead.
+
+const MAX_TICKET_QUERY = 2000;
+const CONTACT_TURNS = 10; // recent turns stored on a contact ticket, for whoever picks it up
+
+// The conversation's last turns, oldest first, in the shape ticket.transcript uses.
+async function recentTurnsFor(tenantId, sessionId) {
+  if (!sessionId) return [];
+  const rows = await prisma.chatMessage.findMany({
+    where: { sessionId, session: { tenantId } },
+    orderBy: [{ createdAt: 'desc' }, { role: 'asc' }],
+    take: CONTACT_TURNS,
+    select: { role: true, content: true }
+  });
+  return rows.reverse().map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
+}
+
 /**
- * Called after every chat turn. With an email just captured, saves the lead;
- * otherwise, if this conversation already produced leads, re-schedules their
- * summaries so they cover the new messages. Never throws: a lead problem must
- * not break the chat reply.
- * @param {{ tenant: object, botType: string, sessionId: string, contactEmail?: string|null, alertTeam?: boolean }} params
- *   alertTeam: false for the dashboard's own test chat, which shouldn't email the team
+ * The visitor's "request registered" email for a support ticket, with the same
+ * anti-flood cooldown as a Lead's confirmation: one per address per tenant per
+ * window, across all of its tickets (claimed through contactNotifiedAt). Used by
+ * an email left in chat (ensureSupportContact) and the Raise-a-ticket form, so
+ * the form can't be used to flood someone else's inbox. Fire-and-forget.
+ * @returns {Promise<boolean>} whether the email was sent (started)
  */
-async function trackLeadActivity({ tenant, botType, sessionId, contactEmail, alertTeam = true }) {
+async function confirmTicketContact({ tenant, ticket, email, sessionId = null, now = new Date() }) {
   try {
-    if (contactEmail) return await captureLead({ tenant, botType, sessionId, email: contactEmail, alertTeam });
-    const leads = await prisma.lead.findMany({ where: { tenantId: tenant.id, sessionId }, select: { id: true } });
+    const cooldownMs = confirmationCooldownMs();
+    const recent = cooldownMs > 0 && await prisma.supportTicket.findFirst({
+      where: { tenantId: tenant.id, contactEmail: email, id: { not: ticket.id }, contactNotifiedAt: { gte: new Date(now.getTime() - cooldownMs) } },
+      select: { id: true }
+    });
+    if (recent) {
+      logger.warn(`[leads] visitor confirmation email SKIPPED (ticket ${ticket.id}, tenant ${tenant.slug || tenant.id}): ` +
+        `${maskAddress(email)} was already emailed in the last ${cooldownMs / 3600000}h (anti-spam cooldown).`);
+      return false;
+    }
+    sendVisitorConfirmation({ tenant, botType: 'support', email, sessionId, ref: `ticket ${ticket.id}` });
+    return true;
+  } catch (err) {
+    logger.warn(`[leads] visitor confirmation check failed (ticket ${ticket.id}): ${err.message}`);
+    return false;
+  }
+}
+
+/**
+ * A SUPPORT visitor left an email in chat. It belongs on a ticket, never a
+ * Lead: find the ticket that already carries it (handoff.contact attached it to
+ * the open ticket or filed a contact_request), else attach it to the open
+ * ticket, else file a contact_request for the question it came with. Then,
+ * exactly once per ticket (claimed atomically via contactNotifiedAt), do what a
+ * support Lead used to: the visitor's "request registered" email, the team
+ * alert, the CRM contact mirror and the integration event. Never throws.
+ * @param {{ tenant: object, sessionId: string|null, email: string, query?: string|null, alertTeam?: boolean }} params
+ * @returns {Promise<object|null>} the ticket, or null if none could be saved
+ */
+async function ensureSupportContact({ tenant, sessionId, email, query = null, alertTeam = true }) {
+  try {
+    let ticket = sessionId ? await prisma.supportTicket.findFirst({
+      where: { tenantId: tenant.id, sessionId, botType: 'support', contactEmail: email },
+      orderBy: { createdAt: 'desc' }
+    }) : null;
+    if (!ticket) {
+      const ctx = { tenantId: tenant.id, sessionId, sandbox: false, recentTurns: await recentTurnsFor(tenant.id, sessionId) };
+      ticket = await attachContact({ ctx, contactEmail: email })
+        || await fileSupportTicket({
+          profile: { botType: 'support' }, ctx, kind: 'contact_request', contactEmail: email,
+          query: String(query || '').trim().slice(0, MAX_TICKET_QUERY) || 'Left an email in the chat'
+        });
+    }
+    if (!ticket) {
+      logger.error(`[leads] support contact NOT saved (tenant ${tenant.slug || tenant.id}, session ${sessionId}): the ticket write failed`);
+      return null;
+    }
+
+    // Once per ticket: a second email turn, a retry or two API replicas racing
+    // on the same ticket get count 0 here and send nothing.
+    const now = new Date();
+    const claimed = await prisma.supportTicket.updateMany({
+      where: { id: ticket.id, contactNotifiedAt: null }, data: { contactNotifiedAt: now }
+    });
+    if (claimed.count === 0) return ticket;
+
+    confirmTicketContact({ tenant, ticket, email, sessionId, now });
+    if (alertTeam) notifyTicketFiled({ tenant, ticket, botType: 'support', via: 'chat' });
+    syncTicketToCrm({ tenant, ticket });
+    emitIntegrationEvent(tenant.id, 'ticket.contact_added', {
+      ticketId: ticket.id, kind: ticket.kind, botType: 'support', sessionId: ticket.sessionId,
+      query: ticket.query, contactEmail: email, name: ticket.visitorName || null
+    });
+    return ticket;
+  } catch (err) {
+    logger.error(`[leads] support contact FAILED (tenant ${tenant.slug || tenant.id}, session ${sessionId}): ${err.stack || err.message}`);
+    return null;
+  }
+}
+
+/**
+ * Called after every chat turn. With an email just captured, records it in the
+ * bot's own stream (services/recordStream.js): a Lead for the sales bot, a
+ * contact ticket for the support bot. Otherwise, if this conversation already
+ * produced leads, re-schedules their summaries so they cover the new messages.
+ * Never throws: a lead problem must not break the chat reply.
+ * @param {{ tenant: object, botType: string, sessionId: string, contactEmail?: string|null, alertTeam?: boolean, query?: string|null }} params
+ *   alertTeam: false for the dashboard's own test chat, which shouldn't email the team
+ *   query: this turn's message — names a support contact ticket filed from it
+ */
+async function trackLeadActivity({ tenant, botType, sessionId, contactEmail, alertTeam = true, query = null }) {
+  try {
+    if (contactEmail) {
+      if (streamFor(botType) === 'tickets') return await ensureSupportContact({ tenant, sessionId, email: contactEmail, query, alertTeam });
+      return await captureLead({ tenant, botType, sessionId, email: contactEmail, alertTeam });
+    }
+    const leads = await prisma.lead.findMany({ where: { tenantId: tenant.id, sessionId, botType: 'sales' }, select: { id: true } });
     for (const { id } of leads) scheduleLeadSummary(id, SUMMARY_IDLE_MS);
   } catch (err) {
     logger.warn(`[leads] tenant ${tenant.id}: could not record lead activity: ${err.message}`);
@@ -487,6 +657,10 @@ async function trackLeadActivity({ tenant, botType, sessionId, contactEmail, ale
 module.exports = {
   trackLeadActivity,
   captureLead,
+  ensureSupportContact,
+  confirmTicketContact,
+  recentTurnsFor,
+  sendVisitorConfirmation,
   summarizeLead,
   scheduleLeadSummary,
   confirmationEmail,
