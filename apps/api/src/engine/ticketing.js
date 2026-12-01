@@ -1,5 +1,6 @@
 const prisma = require('../lib/prisma');
 const { logger } = require('../lib/logger');
+const { canFileTicket } = require('../services/recordStream');
 
 // Pillar 4's HITL half: every handoff to a person becomes a ticket instead of
 // a message into the void. Opt-in per profile (profile.ticketing truthy) —
@@ -12,6 +13,13 @@ const { logger } = require('../lib/logger');
 //       contact_request the visitor left an email after a reply that couldn't help
 // A visitor's email, left later in the same conversation, is attached by
 // attachContact() below (domains/handoffActions.js).
+//
+// Stream rule (services/recordStream.js): only the SUPPORT bot files tickets,
+// and only the kinds with someone to get back to (human_request, demo_request,
+// contact_request, support_form). A sales bot's follow-ups are Leads; an
+// unanswered / outage / budget miss is a knowledge gap shown in Improvements.
+// Callers may keep calling this for every handoff — the rule is applied here,
+// once, so no call site can file a ticket into the wrong stream.
 
 /**
  * @param {{ profile: object, query: string, confidence?: number|null, ctx: object,
@@ -19,9 +27,13 @@ const { logger } = require('../lib/logger');
  *   replyEta: the reply-time message shown to the visitor at escalation (Feature
  *   5, services/escalation.js), stored as a snapshot on the ticket.
  */
-async function fileSupportTicket({ profile, query, confidence = null, ctx, kind = 'unanswered', contactEmail = null, replyEta = null }) {
+// contactNotified: the caller has already sent this contact's confirmation and
+// team alert (the Raise-a-ticket form), so services/leads.js ensureSupportContact
+// won't send them again when the same email turns up later in the chat.
+async function fileSupportTicket({ profile, query, confidence = null, ctx, kind = 'unanswered', contactEmail = null, replyEta = null, visitorName = null, contactPhone = null, source = 'chat', contactNotified = false }) {
   if (!ctx.tenantId) return null; // ticketing requires a tenant to scope the ticket to
   if (ctx.sandbox) return null;   // a dashboard test chat never files a real ticket
+  if (!canFileTicket(profile.botType, kind)) return null; // not the Tickets stream (see top)
   try {
     const ticket = await prisma.supportTicket.create({
       data: {
@@ -32,7 +44,13 @@ async function fileSupportTicket({ profile, query, confidence = null, ctx, kind 
         botType: profile.botType ?? null,
         sessionId: ctx.sessionId ?? null,
         contactEmail,
+        // The "Raise a ticket" in-chat form (source 'support_form') carries the
+        // visitor's name and phone; an engine-filed ticket leaves them null.
+        visitorName: visitorName || null,
+        contactPhone: contactPhone || null,
+        source: source || 'chat',
         replyEta: replyEta || null,
+        contactNotifiedAt: contactNotified ? new Date() : null,
         transcript: ctx.recentTurns || [],
         status: 'open'
       }
@@ -86,7 +104,9 @@ function pushToHelpdesk(args) {
 async function attachContact({ ctx, contactEmail }) {
   if (!ctx.tenantId || !ctx.sessionId) return null;
   const ticket = await prisma.supportTicket.findFirst({
-    where: { tenantId: ctx.tenantId, sessionId: ctx.sessionId, status: 'open', contactEmail: null },
+    // Support tickets only: a legacy sales ticket (filed before the stream rule)
+    // must not be revived by an email — that email is a sales Lead now.
+    where: { tenantId: ctx.tenantId, sessionId: ctx.sessionId, status: 'open', contactEmail: null, botType: 'support' },
     orderBy: { createdAt: 'desc' }
   });
   if (!ticket) return null;

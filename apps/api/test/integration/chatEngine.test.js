@@ -260,13 +260,20 @@ describe('getEngineAnswer — 30% threshold and handoffs', () => {
     } finally { restore(); }
   });
 
-  test('below the threshold: fallback, handoff flag and a ticket carrying the confidence', async () => {
+  // A miss is a knowledge gap (Improvements), not a ticket — for either bot
+  // (services/recordStream.js). The reply still hands off and carries its confidence.
+  test('below the threshold: fallback, handoff flag and a no_answer miss — but no ticket', async () => {
     try {
-      const result = await getEngineAnswer({ profile: makeProfile({ ...ticketing, minConfidence: 0.99 }), query: 'alpha', ctx });
-      assert.equal(result.answer, 'FALLBACK');
-      assert.equal(result.handoff, true);
-      assert.equal(tickets.length, 1);
-      assert.equal(typeof tickets[0].confidence, 'number');
+      for (const botType of ['support', 'sales']) {
+        // eslint-disable-next-line no-await-in-loop
+        const result = await getEngineAnswer({ profile: makeProfile({ ...ticketing, botType, minConfidence: 0.99 }), query: 'alpha', ctx });
+        assert.equal(result.answer, 'FALLBACK', botType);
+        assert.equal(result.handoff, true, botType);
+        assert.equal(result.awaitingContact, true, `${botType}: the connect form is still offered`);
+        assert.equal(result.missReason, 'no_answer', botType);
+        assert.equal(typeof result.confidence, 'number', botType);
+      }
+      assert.equal(tickets.length, 0);
     } finally { restore(); }
   });
 
@@ -280,6 +287,7 @@ describe('getEngineAnswer — 30% threshold and handoffs', () => {
       const result = await getEngineAnswer({ profile, query: 'alpha', ctx });
       assert.equal(result.answer, 'REPHRASE');
       assert.equal(result.handoff, undefined);
+      assert.equal(result.missReason, 'no_answer', 'still a miss for Improvements');
       assert.ok(result.confidence >= 0.01, 'the confidence still travels with the result, for the chat log');
       assert.equal(tickets.length, 0);
     } finally { restore(); }
@@ -288,12 +296,13 @@ describe('getEngineAnswer — 30% threshold and handoffs', () => {
   test('without a minConfidence gate (sales), a no-answer below handoffBelow still hands off', async () => {
     try {
       generateAnswerMock.mock.mockImplementation(async () => ({ text: 'NO_ANSWER', provider: 'x', model: 'y', usage: {} }));
-      const profile = makeProfile({ ...ticketing, handoffBelow: 0.99, formatNoAnswer: () => ({ answer: 'REPHRASE' }) });
+      const profile = makeProfile({ ...ticketing, botType: 'sales', handoffBelow: 0.99, formatNoAnswer: () => ({ answer: 'REPHRASE' }) });
       const result = await getEngineAnswer({ profile, query: 'alpha', ctx });
       assert.equal(generateAnswerMock.mock.callCount(), 1, 'no gate: the model is still asked');
       assert.equal(result.answer, 'FALLBACK');
       assert.equal(result.handoff, true);
-      assert.equal(tickets.length, 1);
+      assert.equal(result.missReason, 'no_answer');
+      assert.equal(tickets.length, 0, 'the sales bot files no ticket');
     } finally { restore(); }
   });
 });

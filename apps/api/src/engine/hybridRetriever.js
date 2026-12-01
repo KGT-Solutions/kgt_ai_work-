@@ -15,12 +15,14 @@ const { isHybridEnabled } = require('../services/shared/chunkStore');
 // unavailable, empty vector index, or any DB error) this returns EXACTLY what
 // retrieve() returns, so the engine behaves identically to the lexical-only system.
 //
-// Grounding guarantee (the decision locked with the product owner): every result
-// carries the chunk's LEXICAL rawScore untouched, and chatEngine's confidence
-// gate reads that rawScore. RRF only decides ORDER and can pull a semantically
-// strong chunk up into the top-K as extra context — but a fused set with no
-// lexical evidence at all has a top rawScore of 0 and is gated to a handoff, so
-// semantic matching can never push an ungrounded answer past the 30% gate.
+// Every result carries the chunk's LEXICAL rawScore untouched and, when the
+// vector side found it, its cosine `semanticScore` (0-1). chatEngine blends the
+// two into the confidence % (engine/confidence.js blendConfidence): keyword
+// overlap OR closeness in meaning can make a match strong. Grounding is kept by
+// two rules there, not here: a meaning-only match (no shared keyword) must
+// clear a higher bar, and the model must still confirm the answer is in the
+// excerpts (its no-answer sentinel) — so similar-but-wrong text can't be
+// answered from. RRF still only decides ORDER.
 
 // How many candidates each side contributes to the fusion. Larger than topK so
 // a chunk ranked modestly by one side can still win on combined evidence.
@@ -41,15 +43,16 @@ function rrfK() {
  * Cosine-nearest DocumentChunk rows for this tenant, restricted to the chunk
  * keys actually in play (the already bot-scoped, current-generation in-memory
  * chunks) so scoping and freshness exactly match the lexical side. Returns
- * chunkKeys in similarity order (closest first). Never throws.
- * @returns {Promise<string[]>}
+ * them in similarity order (closest first), each with its cosine similarity
+ * (1 − pgvector's cosine distance; null if the row didn't carry one). Never throws.
+ * @returns {Promise<Array<{ key: string, similarity: number|null }>>}
  */
 async function vectorCandidates(tenantId, queryVec, allowedKeys, limit) {
   if (!allowedKeys.length) return [];
   const sqlVec = embeddings.toSqlVector(queryVec);
   try {
     const rows = await prisma.$queryRaw`
-      SELECT "chunkKey"
+      SELECT "chunkKey", 1 - ("embedding" <=> ${sqlVec}::vector) AS similarity
       FROM "DocumentChunk"
       WHERE "tenantId" = ${tenantId}
         AND "embedding" IS NOT NULL
@@ -57,7 +60,10 @@ async function vectorCandidates(tenantId, queryVec, allowedKeys, limit) {
       ORDER BY "embedding" <=> ${sqlVec}::vector ASC
       LIMIT ${limit}
     `;
-    return rows.map((r) => r.chunkKey);
+    return rows.map((r) => {
+      const s = Number(r.similarity);
+      return { key: r.chunkKey, similarity: r.similarity == null || !Number.isFinite(s) ? null : Math.max(0, Math.min(1, s)) };
+    });
   } catch (err) {
     // A missing extension/table, or any query error, degrades to lexical-only.
     logger.warn(`[hybridRetriever] vector search failed for tenant ${tenantId}: ${err.message}`);
@@ -94,8 +100,10 @@ async function retrieveHybrid(query, chunks, opts = {}) {
   const allowedKeys = [...chunksByKey.keys()];
 
   const n = candidateCount(topK);
-  const vecKeys = await vectorCandidates(tenantId, queryVec, allowedKeys, n);
-  if (!vecKeys.length) return lexicalFinal; // nothing to fuse
+  const vecRows = await vectorCandidates(tenantId, queryVec, allowedKeys, n);
+  if (!vecRows.length) return lexicalFinal; // nothing to fuse
+  const vecKeys = vecRows.map((r) => r.key);
+  const simByKey = new Map(vecRows.map((r) => [r.key, r.similarity]));
 
   // Lexical candidate pool for fusion: a wider slice than the final topK, with
   // the relative-score floor lifted so more genuine matches are available to
@@ -119,7 +127,8 @@ async function retrieveHybrid(query, chunks, opts = {}) {
     if (!chunk) continue; // only fuse chunks that are actually in scope this turn
     const score = rrfTerm(lexRank.has(key) ? lexRank.get(key) : -1, k)
       + rrfTerm(vecRank.has(key) ? vecRank.get(key) : -1, k);
-    fused.push({ chunk, score, rawScore: rawByKey.get(key) ?? 0 });
+    // semanticScore: null when the vector side didn't return this chunk.
+    fused.push({ chunk, score, rawScore: rawByKey.get(key) ?? 0, semanticScore: simByKey.get(key) ?? null });
   }
 
   // Order by fused score; break ties toward stronger lexical grounding.
@@ -129,4 +138,4 @@ async function retrieveHybrid(query, chunks, opts = {}) {
   return result.length ? result : lexicalFinal;
 }
 
-module.exports = { retrieveHybrid };
+module.exports = { retrieveHybrid, vectorCandidates };

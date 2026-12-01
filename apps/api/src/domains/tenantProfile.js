@@ -112,7 +112,16 @@ function documentChunks(doc) {
     // the document id + section index, so it survives a title edit.
     chunkKey: `${doc.id}#${i}`,
     category: doc.category || DEFAULT_CATEGORY,
-    scope: classifyChunk({ ...chunk, title: `${doc.title} — ${chunk.title}` }, doc.botScope)
+    scope: classifyChunk({ ...chunk, title: `${doc.title} — ${chunk.title}` }, doc.botScope),
+    // Where the document came from, carried to ChatMessage.sources when an
+    // answer is drawn from this section (services/shared/docSource.js).
+    source: {
+      title: doc.title,
+      origin: doc.origin || (doc.sourceUrl ? 'website' : null),
+      sourceUrl: doc.sourceUrl || null,
+      sourceFile: doc.sourceFile || null,
+      authorName: doc.authorName || null
+    }
   }));
 }
 
@@ -258,6 +267,20 @@ function supportOutOfScopeMessage(tenant, lang) {
       'ताकि वे आपसे संपर्क कर सकें?';
   }
   return tenant.outOfScopeMessage;
+}
+
+// A message that isn't about the company at all (confidence below the
+// off-topic line, engine/confidence.js): a kind redirect, no follow-up offer —
+// it's ignored, not handed off. Used when the bridge's own contextual
+// OFF_TOPIC reply isn't available or didn't come back off-topic.
+function offTopicMessage(tenant, botType, lang) {
+  if (pickLang(lang) === 'hi') {
+    return `माफ़ कीजिए, यह उन बातों से बाहर है जिनमें मैं यहाँ मदद कर सकता हूँ। मैं आपका ${tenant.name} सहायक हूँ — ` +
+      `${tenant.name} से जुड़ा कोई भी सवाल पूछिए, मैं ख़ुशी से मदद करूँगा।`;
+  }
+  return botType === 'sales'
+    ? `That's a little outside what I can help with here! I'm your ${tenant.name} assistant — ask me anything about what ${tenant.name} offers and I'll gladly help.`
+    : `That's outside what I can help with here. I'm your ${tenant.name} assistant — ask me anything about ${tenant.name} and I'll gladly help.`;
 }
 
 // Bridge prompts (engine/bridgeReply.js): the model gets NO excerpts and must
@@ -427,7 +450,7 @@ const SOURCE_PRIORITY_RULE = `Each excerpt is labelled with its source type. If 
 
 // ---------------------------------------------------------------------
 // Support profile: strict factual accuracy, zero hallucination, protected
-// by the tenant's own confidence gate (Tenant.minConfidence, 30% default —
+// by the tenant's own confidence gate (Tenant.minConfidence, 40% default —
 // see engine/confidence.js and chatEngine.js's gateFailed check). This is
 // the ONLY one of the pair that opts into minConfidence; the gate exists
 // specifically so a support answer never ships on a weak/uncertain match.
@@ -447,6 +470,8 @@ GROUNDING RULES (follow all of these, no exceptions):
    Do not add anything else before or after it in that case. A partial answer is fine only when
    every part of it is in the excerpts — answer that part, say plainly which part you can't
    confirm, and ask whether they'd like our team to follow up on it (don't ask for an email yet).
+   Whenever you say you can't confirm something, also name it on the MISSING_INFO line described
+   after the message. Never mention "excerpts", "documents" or "the information provided" to the user.
 3. Never invent facts, prices, policies, or contact details not literally stated in the excerpts.
 4. ${SOURCE_PRIORITY_RULE}
 5. Stay on-topic for ${tenant.name} and the material in the excerpts. Product names, brand names,
@@ -517,6 +542,9 @@ function createTenantSupportProfile(tenant) {
     formatNoAnswer(ctx, confidence) {
       return { answer: supportNoAnswerMessage(tenant, ctx?.language), sourceSection: null, confidence, bot: 'support' };
     },
+    formatOffTopic(ctx, confidence) {
+      return { answer: offTopicMessage(tenant, 'support', ctx?.language), sourceSection: null, confidence, bot: 'support' };
+    },
     formatSuccess(rawAnswer, rankedChunks) {
       return { answer: rawAnswer, sourceSection: rankedChunks[0]?.chunk.title ?? null, bot: 'support' };
     },
@@ -568,7 +596,10 @@ GROUNDING RULES (follow all of these, no exceptions):
    the exact detail is missing (say, a price or a limit that isn't listed), don't use the sentinel:
    share what the excerpts do say, be clear that the exact figure isn't something you can confirm
    here, and ask whether they'd like our team to follow up with specifics (don't ask for an email
-   unless they say yes).
+   unless they say yes). Never claim the company does NOT offer, have or allow something (a sample
+   pack, a discount, a certification) unless the excerpts say so — say you can't confirm it — and
+   name what you couldn't confirm on the MISSING_INFO line described after the message. Never
+   mention "excerpts", "documents" or "the information provided" to the prospect.
 3. ${SOURCE_PRIORITY_RULE}
 4. Be consultative and proactive, like a sharp, honest sales rep: answer the prospect's actual
    question first, then connect it to the benefit, price, or feature from the excerpts that matters
@@ -637,6 +668,7 @@ function createTenantSalesProfile(tenant) {
       '"• " bullets tied to the benefits that matter to them, then one short, friendly question that ' +
       'moves the conversation forward. Ask for their email only if they asked for a custom quote, a ' +
       'demo, a callback or the sales team — never for general questions. ' +
+      "If you can't confirm part of what they asked, say so (never \"we don't offer it\") and add the MISSING_INFO line. " +
       `(If the excerpts have nothing relevant at all, reply with only ${SALES_SENTINEL}.)`,
 
     resolveKnowledge: () => loadTenantKnowledge(tenant.id),
@@ -652,6 +684,9 @@ function createTenantSalesProfile(tenant) {
     },
     formatNoAnswer(ctx, confidence) {
       return { answer: salesNoAnswerMessage(tenant, ctx?.language), keyBenefitsHighlighted: [], confidence, bot: 'sales' };
+    },
+    formatOffTopic(ctx, confidence) {
+      return { answer: offTopicMessage(tenant, 'sales', ctx?.language), keyBenefitsHighlighted: [], confidence, bot: 'sales' };
     },
     formatSuccess(rawAnswer, rankedChunks) {
       return {
