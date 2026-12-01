@@ -35,7 +35,11 @@ model Tenant {
   industryLabel        String // e.g. "Retail Customer Support", "IT Helpdesk" — shown to the model as its role
   persona              String? // optional extra tone/rules text layered onto the generic template
   outOfScopeMessage    String    @default("I'm your dedicated assistant here, and I want to make sure you get the very best care for this particular request. Would you like me to drop a quick note for our team so they can follow up with you directly?")
-  minConfidence        Float     @default(0.30)
+  // The answer line on the blended keyword + meaning confidence
+  // (engine/confidence.js): below it the Support bot hands off instead of
+  // answering; the Sales bot hands off on a no-answer below it. 0.40 since
+  // migration 20261204090000_confidence_bands (calibrated on real data).
+  minConfidence        Float     @default(0.40)
   active               Boolean   @default(true)
   // Set when provisioned via the public self-serve wizard; null for a
   // staff-created tenant. Unique: one self-serve company per email address
@@ -54,12 +58,28 @@ model Tenant {
   // Where lead and low-confidence alerts go (services/teamAlerts.js). Null =
   // the signup email, then the tenant's dashboard users. Lower-cased.
   teamEmail            String?
+  // DORMANT: per-bot public contact emails once shown in the in-chat connect
+  // form. That line was removed (all visitor mail goes through the tenant's own
+  // sender); nothing reads or writes these columns now. Kept to avoid a
+  // destructive migration.
+  salesContactEmail    String?
+  supportContactEmail  String?
   // Soft monthly AI spend cap: the maximum LLM tokens (prompt + completion) this
   // tenant may spend per calendar month before the bots stop calling the model and
   // fall back to a human handoff (engine/usageTracking.isTenantOverBudget, enforced
   // in engine/chatEngine.js). Null falls back to DEFAULT_MONTHLY_TOKEN_BUDGET; a
   // value <= 0 (or an unset default) means no cap.
   monthlyTokenBudget   Int?
+  // Subscription feature entitlements — what the tenant's PLAN includes. Set
+  // ONLY by KGT operators (routes/tenantAdmin.routes.js), never by the tenant.
+  // Default false: a new company gets nothing until an operator switches on what
+  // they paid for. The tenant's own on/off lives on TenantGuardrails
+  // (imagesEnabled / voiceInputEnabled / speechToSpeechEnabled); a feature is
+  // LIVE only when the entitlement here AND the tenant's preference are both true
+  // (services/featureAccess.js), so a tenant can never enable what they didn't buy.
+  entImageUpload       Boolean   @default(false)
+  entVoiceInput        Boolean   @default(false)
+  entSpeechToSpeech    Boolean   @default(false)
   // Pre-flight knowledge audit (services/botAuditor.js): the latest report,
   // its 0-100 score and level, and a hash of the documents it judged — a
   // different hash now means documents changed since and the report is stale.
@@ -304,6 +324,19 @@ model TenantDocument {
   content   String // plain markdown/text — parsed into chunks the same way docs/*.md files are
   category  DocumentCategory @default(CORE_OVERVIEW) // drives per-bot retrieval weighting (domains/tenantProfile.js)
   sourceUrl String? // set when this document came from the auto-scraper; null for a hand-authored one
+  // Where this knowledge came from (services/shared/docSource.js), shown on the
+  // Documents page and under every answer in a transcript:
+  //   website  crawled from the company's site (sourceUrl is set)
+  //   file     an uploaded PDF / Word / .txt / .md (sourceFile names it)
+  //   written  typed by a person: Write tab, a ticket answer, an Improvement fix
+  //   catalog  the product catalog document
+  // Null on rows from before tracking that couldn't be classified. CHECK
+  // constraint in migration 20261205090000_document_sources.
+  origin     String?
+  sourceFile String? // original file name of an upload ("Return_Policy_2026.pdf")
+  authorName String? // who added it: the dashboard user's name/email, "KGT staff · <name>"
+  // How it was added: write | ticket | improvement | upload | crawl | signup | sync | catalog
+  addedVia   String?
   // Which bot may use it (services/shared/botScope.js): AUTO classifies each
   // section separately; BOTH / SUPPORT / SALES apply to the whole document.
   botScope  BotScope         @default(AUTO)
@@ -451,6 +484,24 @@ model ChatMessage {
   // CSV export can show a "Voice" tag. CHECK constraint in migration
   // 20261127090000_voice_source_minutes.
   source     String      @default("text")
+  // Why an assistant reply missed, for the Improvements badge: 'no_answer' (the
+  // documents didn't cover it), 'outage' (every AI provider failed) or 'budget'
+  // (the tenant's monthly AI budget was reached). Null on answered replies and
+  // on rows from before this column. CHECK constraint in migration
+  // 20261203090000_record_streams; 'off_topic' added in
+  // 20261204090000_confidence_bands; 'partial' (answered, but part of the
+  // question wasn't in the documents) in 20261207090000_partial_answers.
+  missReason String?
+  // On a 'partial' answer: what the documents didn't cover, in the model's
+  // words (engine/promptBuilder.js MISSING_INFO). Shown in Improvements.
+  missingInfo String?
+  // The knowledge an assistant answer was drawn from (services/shared/docSource.js
+  // answerSources): [{ documentId, title, section, origin, sourceUrl, sourceFile,
+  // authorName, category, cited }], the excerpt the model cited first; plus
+  // { origin: 'catalog', products } when product cards were shown. A snapshot,
+  // so it still reads after the document is edited or deleted. Null on user rows,
+  // non-answers and rows from before this column. Tenant-only: never sent to visitors.
+  sources    Json?
   createdAt  DateTime    @default(now())
 
   @@index([sessionId])
@@ -483,12 +534,21 @@ model SupportTicket {
   query        String
   transcript   Json // recent turns, for whoever picks this up
   confidence   Float? // the score below the handoff threshold; null for requests (demo, human, contact)
-  // unanswered | outage | human_request | demo_request | contact_request
-  // (CHECK constraint in migration 20261002120000_conversational_handoffs)
+  // unanswered | outage | human_request | demo_request | contact_request | budget
+  // | support_form (the "Raise a ticket" in-chat form). CHECK constraint first
+  // set in migration 20261002120000_conversational_handoffs, widened in
+  // 20261201090000_consultancy_ticket_forms.
   kind         String   @default("unanswered")
   botType      String? // support | sales
   sessionId    String? // the conversation, so an email left later attaches here
   contactEmail String? // left by the visitor in the chat
+  // In-chat connect form (Raise a ticket): the visitor's name and phone, and
+  // where this ticket came from — 'chat' (filed by the engine on a handoff) or
+  // 'support_form' (the visitor submitted the structured form). The requirement
+  // text the visitor typed is stored in `query`.
+  visitorName  String?
+  contactPhone String?
+  source       String   @default("chat")
   status       String   @default("open")
   // Human Escalation (Feature 5). The reply ETA shown to the visitor when this
   // ticket was raised (services/escalation.js), e.g. "within about 30 minutes" —
@@ -499,10 +559,17 @@ model SupportTicket {
   replyEta         String?
   helpdeskProvider String? // 'zoho_desk' | 'freshdesk'
   helpdeskTicketId String?
+  // When the visitor confirmation + team alert + CRM mirror were sent for this
+  // ticket's contact (services/leads.js ensureSupportContact). Claimed
+  // atomically, so they go out once per ticket; also the per-address
+  // confirmation cooldown, like Lead.confirmationSentAt. Null = not yet.
+  contactNotifiedAt DateTime?
   createdAt    DateTime @default(now())
 
   @@index([tenantId, status])
   @@index([tenantId, sessionId])
+  @@index([tenantId, contactEmail])
+  @@index([tenantId, source]) // created in migration 20261201090000_consultancy_ticket_forms
 }
 
 enum LeadStatus {
@@ -526,6 +593,14 @@ model Lead {
   chatSummary        String? // the LLM's executive summary; null until one is written
   summaryStatus      String       @default("pending") // pending | ready | failed
   fullTranscript     Json         @default("[]") // [{ role, content, botType, at }], oldest first
+  // In-chat connect form (Book consultancy): the visitor's name and phone, the
+  // requirement they typed, and where this lead came from — 'chat' (an email
+  // left in conversation) or 'consultancy_form' (the structured form on the
+  // sales bot). Null for leads captured before this feature.
+  name               String?
+  phone              String?
+  message            String?
+  source             String       @default("chat")
   status             LeadStatus   @default(NEW)
   confirmationSentAt DateTime? // when the "we've received your request" email went out
   // CRM mirror (services/crm/zohoSync.js). crmRecordId is the id of this lead
@@ -745,8 +820,17 @@ model TenantGuardrails {
   // security control. Empty = no country blocked.
   blockedCountries String[] @default([])
 
-  // Master toggle for visitor image uploads in chat.
-  imagesEnabled Boolean @default(true)
+  // The tenant's own on/off for the three plan-gated chat features (dashboard →
+  // Instructions). Each is only EFFECTIVE when the matching Tenant entitlement
+  // (entImageUpload / entVoiceInput / entSpeechToSpeech) is also true — see
+  // services/featureAccess.js. Default true so a feature is live the moment KGT
+  // entitles it; the tenant can then switch it off.
+  //   imagesEnabled          — visitor image uploads in chat
+  //   voiceInputEnabled      — mic → text (POST /transcribe)
+  //   speechToSpeechEnabled  — voice conversation (POST /voice-chat)
+  imagesEnabled         Boolean @default(true)
+  voiceInputEnabled     Boolean @default(true)
+  speechToSpeechEnabled Boolean @default(true)
 
   // Monthly Speech-to-Speech allowance in minutes (Feature 4). null = platform
   // default (env VOICE_MONTHLY_MINUTES_DEFAULT); 0 = unlimited. Metered per UTC
