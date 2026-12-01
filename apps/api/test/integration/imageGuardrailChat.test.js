@@ -56,7 +56,9 @@ const { resetStore } = require('../../src/lib/sharedStore');
 const { runTenantChat, ChatRequestError } = require('../../src/services/tenantChat');
 const { guardrailFallbackMessage, securityRefusalMessage } = require('../../src/services/shared/imageGuardrailPipeline');
 
-const TENANT = { id: 't-img', slug: 'acme', name: 'Acme', active: true };
+// Photo upload entitled (grandfathered, migration 20261202090000): these tests are
+// about the image guardrail, not the paywall (services/featureAccess.js).
+const TENANT = { id: 't-img', slug: 'acme', name: 'Acme', active: true, entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true };
 // A 1x1 PNG: a real, decodable image, so Tier 1 runs for real when sharp is present.
 const PNG_1X1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 

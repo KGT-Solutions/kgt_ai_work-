@@ -32,7 +32,7 @@ function imageLinks(tenantId, message) {
 // Needs-attention alerts are throttled: one per conversation per
 // ALERT_SESSION_COOLDOWN_MIN, and at most ALERT_TENANT_MAX_PER_HOUR per
 // tenant (lead alerts count toward the same hourly cap). A throttled alert is
-// logged, not lost: the conversation is in the dashboard's Sessions view and
+// logged, not lost: the conversation is in the dashboard's Conversations section and
 // the handoff is a ticket. TEAM_ALERTS_ENABLED=false turns all of it off.
 //
 // Everything here is fire-and-forget and never throws into the chat reply.
@@ -116,10 +116,21 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 const BOT_LABEL = { sales: 'Sales', support: 'Support' };
 const clip = (s, n = LINE_CHARS) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n).trimEnd()}…` : t; };
 
-// Opens Leads & Summaries on that view, with the conversation's drawer open when sessionId is given.
+// Opens Leads & Summaries on that view, with the conversation's drawer open when
+// sessionId is given — or, for view 'tickets', the Tickets page (support stream);
+// for 'improvements', the Knowledge page's Improvements tab; for 'sessions'
+// (handoffs), that visitor's chat in Conversations.
 function dashboardLink(view, sessionId) {
   const base = env('DASHBOARD_URL').replace(/\/+$/, '');
   if (!base) return null;
+  if (view === 'tickets') return `${base}/dashboard/tickets`;
+  if (view === 'sessions') {
+    return `${base}/dashboard/conversations${sessionId ? `?${new URLSearchParams({ session: sessionId })}` : ''}`;
+  }
+  if (view === 'improvements') {
+    const qs = new URLSearchParams({ tab: 'improvements', ...(sessionId ? { session: sessionId } : {}) }).toString();
+    return `${base}/dashboard/documents?${qs}`;
+  }
   const qs = new URLSearchParams({ ...(view ? { view } : {}), ...(sessionId ? { session: sessionId } : {}) }).toString();
   return `${base}/dashboard/leads${qs ? `?${qs}` : ''}`;
 }
@@ -187,7 +198,14 @@ async function send({ tenant, kind, mail, replyTo, now }) {
     return { sent: false, reason: 'no-recipient' };
   }
   await recordSend(tenant.id);
-  const result = await sendMail({ to, ...mail, replyTo, tenantId: tenant.id, label: `${kind}, tenant ${tenant.slug || tenant.id}` });
+  // These alerts are KGT → the tenant's own team ("a visitor chatted / left a
+  // lead"), so they go out from the PLATFORM mailbox (SMTP_FROM,
+  // connect@kgt.solutions) — deliberately NOT the tenant's own SMTP/OAuth.
+  // Passing no tenantId skips the tenant-sender precedence in services/mailer.js
+  // and uses the platform transport. (The visitor-facing confirmation in
+  // services/leads.js still sends from the tenant's own sender.) Reply-To is the
+  // visitor, so the team can still answer them straight from the alert.
+  const result = await sendMail({ to, ...mail, replyTo, label: `${kind}, tenant ${tenant.slug || tenant.id}` });
   if (result.sent) logger.info(`[alerts] ${kind} sent via ${result.via} to ${to.map(maskAddress).join(', ')} (tenant ${tenant.slug || tenant.id})`);
   return result;
 }
@@ -277,8 +295,10 @@ async function notifyIfNeedsAttention({ tenant, botType, sessionId, query, resul
       tenant,
       subject: handoff ? `${bot} bot handed a visitor to your team` : `${bot} bot gave a low-confidence answer (${pct})`,
       heading: handoff ? 'A visitor needs a person' : 'An answer may need checking',
+      // No "filed as a ticket" claim: only a support visitor with someone to get
+      // back to becomes a ticket (services/recordStream.js); a miss is in Improvements.
       intro: handoff
-        ? `Your ${bot} bot couldn't help with this and offered a follow-up from your team. It's also filed as a ticket.`
+        ? `Your ${bot} bot couldn't help with this and offered a follow-up from your team.`
         : `Your ${bot} bot answered with ${pct} matching confidence. The visitor may not have got what they needed.`,
       rows: [['Question', clip(query, 300)], ['Bot', bot], ['Confidence', pct], ['Session', sessionId], ['Time', new Date(now).toUTCString()]],
       transcript: await recentTranscript(tenant.id, sessionId),
@@ -292,8 +312,75 @@ async function notifyIfNeedsAttention({ tenant, botType, sessionId, query, resul
   }
 }
 
+/**
+ * A visitor submitted the in-chat connect form ("Raise a ticket" on support,
+ * "Book consultancy" on sales). Alerts the team with the details they gave, with
+ * the visitor as Reply-To so the team can answer from their inbox. Reuses the
+ * handoff/attention toggle and the hourly cap. Never throws.
+ * @param {{ tenant: object, ticket: { id, query, botType, sessionId, contactEmail, visitorName, contactPhone }, botType: string, via?: 'form'|'chat' }} params
+ *   via: 'chat' when a support visitor left their email in the conversation
+ *   (services/leads.js ensureSupportContact) rather than submitting the form
+ */
+async function notifyTicketFiled({ tenant, ticket, botType, via = 'form' }) {
+  try {
+    if (!alertsEnabled()) return { sent: false, reason: 'disabled' };
+    // Shares the handoff/needs-attention toggle: both are "the bot sent someone
+    // to your team". The ticket/lead is saved and in the dashboard regardless.
+    if (!await emailTypeEnabled(tenant.id, 'attentionAlerts')) {
+      logger.info(`[alerts] ticket alert SKIPPED (ticket ${ticket.id}, tenant ${tenant.slug || tenant.id}): these emails are turned off for this tenant`);
+      return { sent: false, reason: 'disabled-by-tenant' };
+    }
+    const now = Date.now();
+    // One alert per visitor per ALERT_SESSION_COOLDOWN_MIN, like the handoff
+    // alert's per-chat cooldown. Without it, one visitor resubmitting the form
+    // sent an email each time AND used up the tenant's hourly cap, silencing
+    // real lead and handoff alerts. Every ticket is still saved and listed.
+    const who = ticket.contactEmail ? `ticket:${String(ticket.contactEmail).toLowerCase()}` : ticket.sessionId && `ticket-session:${ticket.sessionId}`;
+    if (who && await sessionOnCooldown(tenant.id, who)) {
+      logger.info(`[alerts] ticket alert skipped (ticket ${ticket.id}, tenant ${tenant.slug || tenant.id}): this visitor was alerted recently; the ticket is in the dashboard`);
+      return { sent: false, reason: 'visitor-cooldown' };
+    }
+    if (!await underTenantCap(tenant.id)) {
+      logger.warn(`[alerts] ticket alert THROTTLED (ticket ${ticket.id}, tenant ${tenant.slug || tenant.id}): hourly cap reached; the ticket is in the dashboard`);
+      return { sent: false, reason: 'throttled' };
+    }
+    if (who) await markSessionAlerted(tenant.id, who);
+    const bot = BOT_LABEL[botType] || 'Support';
+    const sales = botType === 'sales';
+    const noun = sales ? 'consultancy request' : 'support ticket';
+    const email = ticket.contactEmail || '';
+    const mail = alertEmail({
+      tenant,
+      subject: `New ${noun} from your ${bot} bot${email ? ` — ${email}` : ''}`,
+      heading: sales ? 'New consultancy request' : 'New support ticket',
+      intro: (via === 'chat'
+        ? `A visitor left their email with your ${bot} bot and is waiting for your team.`
+        : `A visitor submitted the ${sales ? '“Book consultancy”' : '“Raise a ticket”'} form.`) +
+        (email ? ' Reply to this email to reach them directly.' : ''),
+      rows: [
+        ['Name', ticket.visitorName || '—'],
+        ['Email', email || '—'],
+        ['Phone', ticket.contactPhone || '—'],
+        ['Request', clip(ticket.query, 300)],
+        ['Bot', bot],
+        ['Time', new Date(now).toUTCString()],
+        ['Session', ticket.sessionId || '—']
+      ],
+      transcript: await recentTranscript(tenant.id, ticket.sessionId),
+      view: sales ? 'leads' : 'tickets',
+      sessionId: ticket.sessionId
+    });
+    return await send({ tenant, kind: 'ticket alert', mail, replyTo: email || undefined, now });
+  } catch (err) {
+    logger.error(`[alerts] ERROR: ticket alert FAILED (ticket ${ticket?.id}, tenant ${tenant.id}): ${err.stack || err.message}`);
+    return { sent: false, reason: 'exception' };
+  }
+}
+
 module.exports = {
+  dashboardLink,
   notifyLeadCaptured,
+  notifyTicketFiled,
   notifyIfNeedsAttention,
   needsAttention,
   teamRecipients,

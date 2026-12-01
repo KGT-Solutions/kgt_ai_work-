@@ -15,6 +15,7 @@ const generateAnswerMock = mock.method(llmClient, 'generateAnswer', async () => 
 }));
 
 const prisma = require('../../src/lib/prisma');
+const integrationEvents = require('../../src/services/integrationEvents');
 const { summarizeSession, endSession, claimSession } = require('../../src/services/chatSessions');
 const {
   needsAttention, parseTeamEmail, teamRecipients, notifyIfNeedsAttention, resetAlertThrottle
@@ -125,17 +126,56 @@ describe('summarizeSession', () => {
   });
 });
 
+// Summaries are on demand unless SESSION_AUTO_SUMMARY=true.
+function withAutoSummary(fn) {
+  return async () => {
+    const saved = process.env.SESSION_AUTO_SUMMARY;
+    process.env.SESSION_AUTO_SUMMARY = 'true';
+    try { await fn(); } finally {
+      if (saved === undefined) delete process.env.SESSION_AUTO_SUMMARY; else process.env.SESSION_AUTO_SUMMARY = saved;
+    }
+  };
+}
+
 describe('endSession', () => {
-  test("marks the conversation ended and summarizes it now; another tenant's id is not found", async () => {
+  test("on demand (default): marks the conversation ended, makes no AI call, announces it without a summary; another tenant's id is not found", async () => {
+    const events = mock.method(integrationEvents, 'emitTenantEvent', async () => {});
+    try {
+      const s = addSession({ messageCount: 2 });
+      addTurn(s.id, 'Q', 'A');
+      assert.equal(await endSession({ tenantId: 'someone-else', sessionId: s.id }), false);
+      assert.equal(s.endedAt, null);
+      assert.equal(await endSession({ tenantId: TENANT.id, sessionId: s.id }), true);
+      assert.ok(s.endedAt instanceof Date);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(generateAnswerMock.mock.callCount(), 0, 'no summary until someone asks for one');
+      assert.equal(s.summaryStatus, 'none');
+      assert.equal(events.mock.callCount(), 1);
+      assert.deepEqual(events.mock.calls[0].arguments, [TENANT.id, 'chat.session.completed', { sessionId: s.id, botType: 'support', summary: null }]);
+    } finally {
+      events.mock.restore();
+    }
+  });
+
+  test('on demand: a one-message chat is not announced', async () => {
+    const events = mock.method(integrationEvents, 'emitTenantEvent', async () => {});
+    try {
+      const s = addSession({ messageCount: 1 });
+      assert.equal(await endSession({ tenantId: TENANT.id, sessionId: s.id }), true);
+      assert.equal(events.mock.callCount(), 0);
+    } finally {
+      events.mock.restore();
+    }
+  });
+
+  test('SESSION_AUTO_SUMMARY=true: summarizes it now', withAutoSummary(async () => {
     const s = addSession();
     addTurn(s.id, 'Q', 'A');
-    assert.equal(await endSession({ tenantId: 'someone-else', sessionId: s.id }), false);
-    assert.equal(s.endedAt, null);
     assert.equal(await endSession({ tenantId: TENANT.id, sessionId: s.id }), true);
     assert.ok(s.endedAt instanceof Date);
     await waitFor(() => s.summaryStatus === 'ready');
     assert.equal(s.summaryStatus, 'ready');
-  });
+  }));
 });
 
 describe('claiming a conversation before summarizing it', () => {
@@ -170,14 +210,14 @@ describe('claiming a conversation before summarizing it', () => {
     assert.equal(await claimSession('no-such-session'), false);
   });
 
-  test('endSession yields to whoever holds the lease instead of summarizing twice', async () => {
+  test('endSession (automatic mode) yields to whoever holds the lease instead of summarizing twice', withAutoSummary(async () => {
     const s = addSession({ summaryClaimedAt: new Date() }); // another instance is on it
     addTurn(s.id, 'Q', 'A');
     assert.equal(await endSession({ tenantId: TENANT.id, sessionId: s.id }), true);
     assert.ok(s.endedAt instanceof Date, 'the conversation is still marked ended');
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(generateAnswerMock.mock.callCount(), 0, 'no second LLM call for a conversation already being summarized');
-  });
+  }));
 });
 
 describe('team alerts', () => {

@@ -10,6 +10,7 @@ const { createIpRateLimiter } = require('../utils/ipRateLimit');
 const { pickFollowUps } = require('./followUps');
 const { trackLeadActivity } = require('./leads');
 const { recordTurn } = require('./chatSessions');
+const { buildConnectForm } = require('./connectForm');
 const { notifyIfNeedsAttention } = require('./teamAlerts');
 const { extractStatedEmail } = require('../domains/handoffActions');
 const { randomUUID } = require('crypto');
@@ -21,6 +22,9 @@ const { looksLikeSpam, isSpamCheckpoint } = require('./shared/spamCheck');
 const { persistChatImage, sessionImageCount, MAX_IMAGES_PER_SESSION } = require('./shared/chatImage');
 const { instructionDirectiveFor } = require('./tenantInstructions');
 const { escalationContextFor } = require('./escalation');
+const { featureAccess } = require('./featureAccess');
+const { getGuardrails } = require('./guardrails');
+const { catalogSource } = require('./shared/docSource');
 
 // One chat turn for one tenant. Shared by every way a tenant's bots are
 // reached — the embed widget (API key), the client dashboard (client JWT)
@@ -37,6 +41,10 @@ const MAX_QUERY_LEN = 1000;
 // enough to cover a natural back-and-forth, short enough that a much later,
 // unrelated question doesn't resurrect stale cards.
 const PRODUCT_CONTEXT_TTL_MS = 30 * 60 * 1000;
+// "Do you have Pranaa?", "is the 2 kg tub available?": the visitor is asking
+// whether a product exists, so catalog cards ARE the answer even when the
+// documents had nothing (see the knowledge-gap rule before correctedScope).
+const PRODUCT_AVAILABILITY = /\b(?:do|does)\s+(?:you|it|they)\s+(?:have|sell|stock|carry|offer)\b|\b(?:available|in stock|buy|price of|show me|recommend)\b/i;
 
 // Per tenant, not per IP: bounds each tenant's LLM spend however many
 // visitors its widget has. The limiter keys by any string.
@@ -145,9 +153,17 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
     session = sessionId
       ? await prisma.chatSession.findFirst({ where: { id: sessionId, tenantId: tenant.id } })
       : null;
+    // One conversation = one bot, so the sales and support counts stay exact
+    // (services/conversationStats.js). A sessionId that belongs to the OTHER
+    // bot (an API caller reusing one id for both) starts a fresh conversation
+    // for this bot instead of being folded into the first bot's count. The
+    // widget already keeps a separate sessionId per bot. A legacy row with no
+    // botType is adopted by the first bot that answers it (recordTurn).
+    if (session && session.botType && session.botType !== botType) session = null;
     if (!session) {
       const externalUserId = typeof body?.externalUserId === 'string' ? body.externalUserId.slice(0, 200) : null;
-      session = await prisma.chatSession.create({ data: { tenantId: tenant.id, externalUserId } });
+      // Tagged with its bot from the start, so it is never counted as "other".
+      session = await prisma.chatSession.create({ data: { tenantId: tenant.id, externalUserId, botType } });
     }
   }
 
@@ -174,9 +190,12 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // Images can be turned off per tenant (dashboard → Guardrails). When they are,
   // an attached photo is ignored: a turn with text still answers on the text,
   // and a photo-only turn is politely declined. The widget hides its attach
-  // button when disabled; this is the server-side backstop. Never gates the
-  // dashboard's own test chat (sandbox).
-  const imagesAllowed = sandbox || guardrails?.imagesEnabled !== false;
+  // button when disabled; this is the server-side backstop. The dashboard's own
+  // test chat (sandbox) is gated the SAME way, so the owner previews exactly what
+  // a visitor gets — handleChat loads the real guardrails + entitlements for it.
+  // "Enabled" here means the subscription entitles image upload AND the tenant
+  // hasn't switched it off (services/featureAccess.js).
+  const imagesAllowed = featureAccess(tenant, guardrails).imageUpload;
   if (image && !imagesAllowed) {
     if (!query) return refuseImageTurn({ session, botType, language, userContent, answer: imagesOffMessage(language), sandbox, source });
     image = null; // fall through and answer the text alone
@@ -304,8 +323,12 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // The confidence score is stored here (and on tickets) for staff and
   // tenant review, never sent to the chat client; neither is the email just
   // captured, which goes to the lead record, nor the answered flag.
-  // offTopic only steers the team alert below.
-  const { confidence, contactEmail, answered, offTopic, ...reply } = result;
+  // offTopic only steers the team alert below. missReason (why a reply missed:
+  // no_answer / outage / budget) is stored on the ChatMessage for Improvements.
+  // sources (which documents the answer used) are the tenant's review data too:
+  // stored on the ChatMessage, and returned only to the dashboard's test chat.
+  // missingInfo (what a partial answer couldn't cover) is review data too.
+  const { confidence, contactEmail, answered, offTopic, missReason, missingInfo, sources: answerFrom, ...reply } = result;
 
   // Catalog-aware scope correction + product cards. A tenant's own product and
   // brand queries ("list products", "do you have Pranaa?") must be answered
@@ -339,9 +362,32 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
       }
     }
   }
+  // A real knowledge gap is NOT corrected into a sales pitch: the model read the
+  // documents and found no answer to an on-topic question ("is your whey safe
+  // in pregnancy?", "are you halal certified?"). Product cards don't answer
+  // that, and swapping the "can our team follow up?" reply for "here are some
+  // great options" also erased the gap from Improvements. The correction stays
+  // for what it was built for: an off-topic/low-score dismissal of a product
+  // query, or a visitor asking to see or buy products.
+  const knowledgeGap = missReason === 'no_answer' && !offTopic;
+  const asksForProducts = wantsCatalog || PRODUCT_AVAILABILITY.test(effectiveQuery || '');
+  if (knowledgeGap && !asksForProducts && !answered) products = [];
+  // Same for a partial answer: cards under "I can't confirm it's safe in
+  // pregnancy" read as a pitch. Kept when the visitor asked about products.
+  if (answered && missingInfo && !asksForProducts) products = [];
   const correctedScope = products.length > 0 && !answered && !reply.handoff && !reply.awaitingContact;
   if (correctedScope) reply.answer = catalogLeadIn(botType, language);
   const finalAnswered = !!answered || correctedScope;
+  const partialGap = !!answered && !correctedScope && !!missingInfo;
+  // What this reply was drawn from: the documents behind a knowledge answer,
+  // plus the product catalog when cards were shown. Nothing on a non-answer.
+  // A catalog-only reply (correctedScope) lists just the catalog.
+  let sources = null;
+  if (finalAnswered) {
+    const docs = correctedScope ? [] : (answerFrom || []);
+    const list = products.length ? [...docs, catalogSource(products.length)] : docs;
+    sources = list.length ? list : null;
+  }
 
   // Sandbox test chats persist nothing: no messages, no session bookkeeping,
   // no lead, no alert — see the sandbox note above.
@@ -349,7 +395,11 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
     await prisma.chatMessage.createMany({
       data: [
         { sessionId: session.id, role: 'user', content: userContent, botType, imageKeys: storedImageKeys, source },
-        { sessionId: session.id, role: 'assistant', content: reply.answer, confidence: confidence ?? null, botType, answered: finalAnswered, source }
+        { sessionId: session.id, role: 'assistant', content: reply.answer, confidence: confidence ?? null, botType, answered: finalAnswered, source,
+          // An answer that left part of the question uncovered is 'partial':
+          // still answered for the visitor, listed in Improvements with what's missing.
+          missReason: finalAnswered ? (partialGap ? 'partial' : null) : (missReason || null),
+          ...(partialGap ? { missingInfo } : {}), ...(sources ? { sources } : {}) }
       ]
     });
     // After the messages are written, so the lead's transcript and the alert include this turn.
@@ -361,7 +411,9 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // to the knowledge base ("my email is ana@x.com — what's the price for 40
   // seats?"): the question is answered and the lead saved either way.
   const leadEmail = reply.contactCaptured ? contactEmail : extractStatedEmail(query);  // typed text only — never an address read off an image
-  if (!sandbox) await trackLeadActivity({ tenant, botType, sessionId: session.id, contactEmail: leadEmail, alertTeam });
+  // Routed by bot (services/recordStream.js): sales → a Lead, support → a
+  // contact ticket. query names the ticket when the email arrived inside a question.
+  if (!sandbox) await trackLeadActivity({ tenant, botType, sessionId: session.id, contactEmail: leadEmail, alertTeam, query: effectiveQuery });
   // A handoff or an answer below 25% confidence: tell the team now (throttled; not awaited).
   // A query we answered from the catalog instead is not a miss, so don't alert on it.
   if (alertTeam && !correctedScope) notifyIfNeedsAttention({ tenant, botType, sessionId: session.id, query: effectiveQuery, result });
@@ -392,7 +444,18 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
     }
   }
 
-  return { ...reply, followUps, sessionId: session.id, botType, language, products };
+  // When the bot is handing off and inviting contact (awaitingContact), tell the
+  // widget to render the connect form — "Book consultancy" (sales) / "Raise a
+  // ticket" (support) — so the visitor can give their details in one step
+  // instead of only typing an email. A visitor who just leaves an email in chat
+  // (contactCaptured) needs no form. Additive: typing an email still works.
+  const form = reply.awaitingContact && !reply.contactCaptured
+    ? buildConnectForm({ botType, tenant })
+    : undefined;
+
+  // The dashboard's test chat shows "Answered from" under each reply; the
+  // public widget never receives it.
+  return { ...reply, ...(form ? { form } : {}), ...(sandbox ? { sources: sources || [], missingInfo: partialGap ? missingInfo : null } : {}), followUps, sessionId: session.id, botType, language, products };
 }
 
 /**
@@ -475,9 +538,25 @@ function catalogLeadIn(botType, language) {
 async function handleChat(req, res, next) {
   try {
     // req.actor is set only behind the dashboard's gatekeepers; the widget route has none.
-    // req.guardrails is loaded by the widget route's middleware (spam auto-pause reads it);
-    // the dashboard mounts don't set it, so the owner's own test chat is never gated.
-    res.json(await runTenantChat({ tenant: req.tenant, body: req.body, sandbox: !!req.actor, guardrails: req.guardrails || null }));
+    const sandbox = !!req.actor;
+    let tenant = req.tenant;
+    // req.guardrails is loaded by the widget route's middleware (spam auto-pause
+    // reads it). The dashboard / operator test-chat mounts don't set it, so load
+    // the tenant's real guardrails + subscription entitlements here: the test bot
+    // must honour the same photo / voice feature toggles as the live website bot
+    // (services/featureAccess.js), not bypass them.
+    let guardrails = req.guardrails || null;
+    if (sandbox) {
+      const [g, ent] = await Promise.all([
+        getGuardrails(tenant.id),
+        tenant.entImageUpload === undefined
+          ? prisma.tenant.findUnique({ where: { id: tenant.id }, select: { entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true } })
+          : null
+      ]);
+      guardrails = g;
+      if (ent) tenant = { ...tenant, ...ent };
+    }
+    res.json(await runTenantChat({ tenant, body: req.body, sandbox, guardrails }));
   } catch (err) {
     if (err instanceof ChatRequestError) return res.status(err.statusCode).json({ error: err.message });
     next(err);

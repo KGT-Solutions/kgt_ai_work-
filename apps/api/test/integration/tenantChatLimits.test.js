@@ -15,9 +15,12 @@ const { hashApiKey } = require('../../src/utils/tenantApiKeys');
 // the per-tenant ones, and every voice refusal made BEFORE multer buffers the
 // upload. Tenants and API keys are in-memory stand-ins.
 
+// Plan entitlements on, as migration 20261202090000 grandfathered every existing
+// tenant (services/featureAccess.js): these tests are about limits, not the paywall.
+const ENTITLED = { entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true };
 const TENANTS = [
-  { id: 't-a', slug: 'acme', name: 'Acme', active: true, key: `tk_${'a'.repeat(48)}` },
-  { id: 't-b', slug: 'globex', name: 'Globex', active: true, key: `tk_${'b'.repeat(48)}` }
+  { id: 't-a', slug: 'acme', name: 'Acme', active: true, key: `tk_${'a'.repeat(48)}`, ...ENTITLED },
+  { id: 't-b', slug: 'globex', name: 'Globex', active: true, key: `tk_${'b'.repeat(48)}`, ...ENTITLED }
 ];
 let server;
 let base;
