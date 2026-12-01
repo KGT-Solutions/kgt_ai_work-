@@ -7,6 +7,7 @@ describe('guardrails scaffold — defaults', () => {
     assert.deepEqual(defaults(), {
       maxMessages: null, windowSeconds: null, limitMessage: null,
       spamCheckEnabled: false, blockedCountries: [], imagesEnabled: true,
+      voiceInputEnabled: true, speechToSpeechEnabled: true,
       voiceMonthlyMinutes: null
     });
   });
@@ -59,6 +60,13 @@ describe('guardrails scaffold — parseGuardrailsInput', () => {
     assert.equal(parseGuardrailsInput({ blockedCountries: new Array(251).fill('US') }).ok, false);
     assert.equal(parseGuardrailsInput({ spamCheckEnabled: 'yes' }).ok, false);
     assert.equal(parseGuardrailsInput({ imagesEnabled: 1 }).ok, false);
+  });
+
+  test('voice feature preferences accept booleans and reject anything else', () => {
+    assert.equal(parseGuardrailsInput({ voiceInputEnabled: false }).data.voiceInputEnabled, false);
+    assert.equal(parseGuardrailsInput({ speechToSpeechEnabled: true }).data.speechToSpeechEnabled, true);
+    assert.equal(parseGuardrailsInput({ voiceInputEnabled: 'no' }).ok, false);
+    assert.equal(parseGuardrailsInput({ speechToSpeechEnabled: 1 }).ok, false);
   });
 
   test('limitMessage is capped at 300 chars; empty clears it', () => {

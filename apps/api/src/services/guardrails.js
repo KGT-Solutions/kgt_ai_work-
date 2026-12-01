@@ -29,6 +29,7 @@ const COUNTRY_RE = /^[A-Za-z]{2}$/; // ISO-3166 alpha-2; stored upper-case
 const PUBLIC_FIELDS = {
   maxMessages: true, windowSeconds: true, limitMessage: true,
   spamCheckEnabled: true, blockedCountries: true, imagesEnabled: true,
+  voiceInputEnabled: true, speechToSpeechEnabled: true,
   voiceMonthlyMinutes: true
 };
 
@@ -37,6 +38,7 @@ function defaults() {
   return {
     maxMessages: null, windowSeconds: null, limitMessage: null,
     spamCheckEnabled: false, blockedCountries: [], imagesEnabled: true,
+    voiceInputEnabled: true, speechToSpeechEnabled: true,
     voiceMonthlyMinutes: null
   };
 }
@@ -85,6 +87,14 @@ function parseGuardrailsInput(body) {
   if ('imagesEnabled' in body) {
     if (typeof body.imagesEnabled !== 'boolean') return { ok: false, error: 'imagesEnabled must be true or false' };
     data.imagesEnabled = body.imagesEnabled;
+  }
+  if ('voiceInputEnabled' in body) {
+    if (typeof body.voiceInputEnabled !== 'boolean') return { ok: false, error: 'voiceInputEnabled must be true or false' };
+    data.voiceInputEnabled = body.voiceInputEnabled;
+  }
+  if ('speechToSpeechEnabled' in body) {
+    if (typeof body.speechToSpeechEnabled !== 'boolean') return { ok: false, error: 'speechToSpeechEnabled must be true or false' };
+    data.speechToSpeechEnabled = body.speechToSpeechEnabled;
   }
 
   if ('blockedCountries' in body) {
