@@ -163,7 +163,10 @@ async function runSitemapSync(tenantId, siteUrl, opts = {}) {
           title: String(p.title || p.key).slice(0, MAX_TITLE_LEN),
           content: p.markdown,
           sourceUrl: p.finalUrl || p.requestedUrl,
-          category: suggestCategory({ title: p.title, url: p.finalUrl || p.requestedUrl, markdown: p.markdown, source: 'crawl' })
+          category: suggestCategory({ title: p.title, url: p.finalUrl || p.requestedUrl, markdown: p.markdown, source: 'crawl' }),
+          // Found by the scheduled website re-sync (services/shared/docSource.js).
+          origin: 'website',
+          addedVia: 'sync'
         }))
       });
     }
