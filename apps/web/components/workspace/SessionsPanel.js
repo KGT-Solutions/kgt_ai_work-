@@ -457,8 +457,7 @@ export default function SessionsPanel({ ws, openId = null, onOpenChange }) {
                 </div>
               )}
             </>
-          );
-          })()}
+          )}
         </div>
       </Card>
       <RetentionSettings ws={ws} onPurged={() => load().catch(() => {})} />
