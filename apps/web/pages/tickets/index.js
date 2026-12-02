@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Head from 'next/head';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { Chip, Select } from '../../components/orb';
 import { TicketList, UnansweredDetail, PersonDetail } from '../../components/orb/tickets';
 
@@ -82,8 +82,7 @@ export default function TicketsPage() {
   return (
     <>
       <Head><title>Tickets · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h1 className="orb-page-title text-orb-ink">Tickets</h1>
@@ -113,8 +112,9 @@ export default function TicketsPage() {
               </>
             )}
           </div>
-        </div>
-      </OrbShell>
+      </div>
     </>
   );
 }
+
+TicketsPage.getLayout = orbLayout;

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Head from 'next/head';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { Button } from '../../components/orb';
 import { TemplatesCard, IntegrationsCard, ActionsTable, EditActionDrawer } from '../../components/orb/actions';
 
@@ -30,8 +30,7 @@ export default function ActionsPage() {
   return (
     <>
       <Head><title>Actions · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h1 className="orb-page-title text-orb-ink">Actions</h1>
@@ -46,10 +45,11 @@ export default function ActionsPage() {
           </div>
 
           <ActionsTable subtitle="1 on · last 7 days" actions={actions} onToggle={toggle} />
-        </div>
-      </OrbShell>
+      </div>
 
       <EditActionDrawer open={!!edit} onClose={() => setEdit(null)} action={edit || {}} />
     </>
   );
 }
+
+ActionsPage.getLayout = orbLayout;

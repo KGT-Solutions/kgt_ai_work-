@@ -1,5 +1,5 @@
 import Head from 'next/head';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { EmailsCard, SenderCard, RecentlySentTable } from '../../components/orb/email';
 
 // Email settings page. DATA CONTAINER for the "Recently sent" table; the Emails
@@ -21,8 +21,7 @@ export default function EmailPage() {
   return (
     <>
       <Head><title>Email · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
           <div>
             <h1 className="orb-page-title text-orb-ink">Email</h1>
             <p className="mt-1 orb-body text-orb-secondary">The emails Orb sends for you, who they come from and who gets them.</p>
@@ -34,8 +33,9 @@ export default function EmailPage() {
           </div>
 
           <RecentlySentTable rows={DATA.recentlySent} footerNote={DATA.recentlyFooter} />
-        </div>
-      </OrbShell>
+      </div>
     </>
   );
 }
+
+EmailPage.getLayout = orbLayout;

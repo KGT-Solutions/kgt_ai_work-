@@ -1,5 +1,5 @@
 import Head from 'next/head';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { InstallStatusCard, SnippetsCard, WherePasteCard, KeysCard, useKeyIssuer } from '../../components/orb/install';
 
 // Install page. DATA CONTAINER: owns the page data; swap for an API/state source
@@ -40,8 +40,7 @@ export default function InstallPage() {
   return (
     <>
       <Head><title>Install · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
           <div>
             <h1 className="orb-page-title text-orb-ink">Install</h1>
             <p className="mt-1 orb-body text-orb-secondary">Put Orb on your website: one line of code, pasted once on every page.</p>
@@ -55,9 +54,10 @@ export default function InstallPage() {
           </div>
 
           <KeysCard onMakeKey={open} />
-        </div>
-        {modals}
-      </OrbShell>
+      </div>
+      {modals}
     </>
   );
 }
+
+InstallPage.getLayout = orbLayout;

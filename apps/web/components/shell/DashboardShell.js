@@ -50,8 +50,10 @@ const AUDIENCES = {
 };
 
 // What pages inside the shell read: the session and (for clients) the
-// workspace API bound to their own tenant.
-const SessionContext = createContext(null);
+// workspace API bound to their own tenant. Exported so the Orb console's
+// OrbSessionProvider can publish the same shape — one context, read by
+// useSession() in both the classic dashboard and the Orb pages.
+export const SessionContext = createContext(null);
 export const useSession = () => useContext(SessionContext);
 
 const COLLAPSE_KEY = 'kgtSidebarCollapsed';

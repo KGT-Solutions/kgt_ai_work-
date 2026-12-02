@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Head from 'next/head';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { Select } from '../../components/orb';
 import { UsageFigure, SpendByDayCard, ReusedAnswersCard, PlanCard, ByDayTable } from '../../components/orb/usage';
 
@@ -41,8 +41,7 @@ export default function UsagePage() {
   return (
     <>
       <Head><title>Usage · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h1 className="orb-page-title text-orb-ink">Usage</h1>
@@ -64,8 +63,9 @@ export default function UsagePage() {
           </div>
 
           <ByDayTable rows={DATA.byDay} footerNote={DATA.byDayFooter} />
-        </div>
-      </OrbShell>
+      </div>
     </>
   );
 }
+
+UsagePage.getLayout = orbLayout;

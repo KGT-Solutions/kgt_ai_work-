@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Head from 'next/head';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { Chip, Select, Segmented } from '../../components/orb';
 import { ConversationList, ConversationDetail, RealConversations } from '../../components/orb/conversations';
 
@@ -60,8 +60,7 @@ export default function ConversationsPage() {
   return (
     <>
       <Head><title>Conversations · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <div className="flex items-center gap-3">
@@ -101,8 +100,9 @@ export default function ConversationsPage() {
               <ConversationDetail convo={DATA.detail} />
             </div>
           )}
-        </div>
-      </OrbShell>
+      </div>
     </>
   );
 }
+
+ConversationsPage.getLayout = orbLayout;

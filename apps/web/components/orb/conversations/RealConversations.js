@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { clientWorkspace } from '../../../lib/api';
+import { useSession } from '../../shell/DashboardShell';
 import ConversationList from './ConversationList';
 import ConversationDetail from './ConversationDetail';
 
@@ -41,7 +41,7 @@ const leadPills = (leads) => {
 };
 
 export default function RealConversations({ botType = 'all', className = '' }) {
-  const ws = useMemo(() => clientWorkspace(), []);
+  const { ws } = useSession(); // provided by OrbSessionProvider (orbLayout)
   const [selectedId, setSelectedId] = useState(null);
 
   // List — cursor paging; refetch while any summary is still being written.

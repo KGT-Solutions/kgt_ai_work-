@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import Head from 'next/head';
 import { useQuery } from '@tanstack/react-query';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import {
   KnowledgeReadinessCard, AddKnowledgeCard, KnowledgeTable,
   ScanWebsiteDrawer, UploadFilesDrawer, WriteEntryDrawer
@@ -115,8 +115,7 @@ export default function KnowledgePage() {
   return (
     <>
       <Head><title>Knowledge · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
           <div>
             <h1 className="orb-page-title text-orb-ink">Knowledge</h1>
             <p className="mt-1 orb-body text-orb-secondary">What Orb answers from. Every change is used from the next chat.</p>
@@ -149,8 +148,7 @@ export default function KnowledgePage() {
             error={error?.message}
             footerNote={`Showing ${visible.length} of ${rows.length}`}
           />
-        </div>
-      </OrbShell>
+      </div>
 
       {/* Add-knowledge drawers */}
       <ScanWebsiteDrawer open={drawer === 'scan'} onClose={close} />
@@ -159,3 +157,5 @@ export default function KnowledgePage() {
     </>
   );
 }
+
+KnowledgePage.getLayout = orbLayout;

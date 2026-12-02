@@ -2,6 +2,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { Menu, MenuButton, MenuItems, MenuItem } from '@headlessui/react';
+import { setToken } from '../../lib/api';
+import { useSession } from './DashboardShell';
 
 // Orb Console sidebar — implemented from Figma node 244:118 (file apkG81U1gfislOJsKjOmyG),
 // to the Orb design system (see apps/web/07_Orb_Console_Design_System.md §7). Hand-built
@@ -51,7 +53,21 @@ const DEFAULT_WORKSPACES = [
   { id: 'bloom', initials: 'BL', name: 'Bloom Dental Care', meta: 'Mumbai · 1 branch' }
 ];
 const DEFAULT_USER = { initials: 'ND', name: 'Nikita Deshpande', role: 'Marketing head' };
-const ACCOUNT_ACTIONS = ['Account settings', 'Switch theme', 'Sign out'];
+
+// Turn the useSession() shape ({ name, email }) into the account-row shape the
+// sidebar renders. There's no "role" on a client session, so the email takes
+// the secondary line; initials come from the first letters of the name.
+const initialsOf = (name = '') =>
+  name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+const sessionToUser = (session) =>
+  (session ? { initials: initialsOf(session.name), name: session.name, role: session.email } : null);
+// `action` keys are resolved to handlers in the component; entries without one
+// are still presentational placeholders (design-only for now).
+const ACCOUNT_ACTIONS = [
+  { label: 'Account settings' },
+  { label: 'Switch theme' },
+  { label: 'Sign out', action: 'signout' }
+];
 
 // Downloaded Figma assets (apps/web/public/orb-sidebar/*). Used as-is, never recoloured.
 const NavIcon = ({ name }) => (
@@ -107,15 +123,27 @@ function NavItem({ item, active, onSelect }) {
   return <button type="button" onClick={() => onSelect(item.key)} aria-current={active ? 'page' : undefined} className={cls}>{inner}</button>;
 }
 
-export default function OrbSidebar({ workspaces = DEFAULT_WORKSPACES, user = DEFAULT_USER, status }) {
+export default function OrbSidebar({ workspaces = DEFAULT_WORKSPACES, user: userProp, status }) {
   const router = useRouter();
   const pathname = router?.pathname || '';
+  // Live client session when rendered under orbLayout; null on bare/preview use.
+  // Priority: explicit prop → session → design placeholder.
+  const session = useSession();
+  const user = userProp || sessionToUser(session) || DEFAULT_USER;
   const [active, setActive] = useState('overview');
   const [workspace, setWorkspace] = useState(workspaces[0]);
   const [showStatus, setShowStatus] = useState(true);
   // Linked items are active by route; others by in-page selection state.
   const isActive = (item) => (item.href ? pathname === item.href || pathname.startsWith(`${item.href}/`) : active === item.key);
   const liveStatus = status || { state: 'Live', note: 'Widget seen 4 min ago on sanvifertility.in' };
+
+  // Mirrors OrbSessionProvider's auth: drop the client token and return to
+  // sign-in. The provider does the same on a rejected session.
+  const logout = () => {
+    setToken('client', null);
+    router.push('/orb-signin');
+  };
+  const runAccountAction = (action) => { if (action === 'signout') logout(); };
 
   return (
     <div className="flex h-full w-[232px] flex-col border-r border-orb-hairline bg-orb-base pb-3 pl-4 pt-3.5">
@@ -209,9 +237,9 @@ export default function OrbSidebar({ workspaces = DEFAULT_WORKSPACES, user = DEF
             <img src="/orb-sidebar/ic-usermore.svg" alt="" width={16} height={16} className="shrink-0" aria-hidden="true" />
           </MenuButton>
           <MenuItems anchor="top start" className="z-30 w-[var(--button-width)] rounded-[10px] bg-orb-white p-1 shadow-orb-pop [--anchor-gap:4px] focus:outline-none">
-            {ACCOUNT_ACTIONS.map((label) => (
+            {ACCOUNT_ACTIONS.map(({ label, action }) => (
               <MenuItem key={label}>
-                <button type="button" className="w-full rounded-lg px-2 py-1.5 text-left orb-body text-orb-ink data-[focus]:bg-orb-subtle">{label}</button>
+                <button type="button" onClick={() => runAccountAction(action)} className="w-full rounded-lg px-2 py-1.5 text-left orb-body text-orb-ink data-[focus]:bg-orb-subtle">{label}</button>
               </MenuItem>
             ))}
           </MenuItems>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Head from 'next/head';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { Chip, Select, IconLock } from '../../components/orb';
 import { LeadsTable, LeadDrawer } from '../../components/orb/leads';
 
@@ -56,8 +56,7 @@ export default function LeadsPage() {
   return (
     <>
       <Head><title>Leads & bookings · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h1 className="orb-page-title text-orb-ink">Leads &amp; bookings</h1>
@@ -87,10 +86,11 @@ export default function LeadsPage() {
             <span className="text-orb-tertiary"><IconLock size={14} /></span>
             <span className="orb-small text-orb-secondary">{DATA.pageFooter}</span>
           </div>
-        </div>
-      </OrbShell>
+      </div>
 
       <LeadDrawer open={open} onClose={() => setOpen(false)} lead={DATA.leadDetail} />
     </>
   );
 }
+
+LeadsPage.getLayout = orbLayout;

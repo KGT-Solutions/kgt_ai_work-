@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Head from 'next/head';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { StatCard } from '../../components/orb';
 import { ORB } from '../../components/orb/charts';
 import {
@@ -96,9 +96,8 @@ export default function OverviewPage() {
   return (
     <>
       <Head><title>Overview · Orb</title></Head>
-      <OrbShell>
-        {/* Overview content caps at 1200px (Orb §7 main shell) and centres. */}
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      {/* Overview content caps at 1200px (Orb §7 main shell) and centres. */}
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
           <OverviewHeader
             live={DATA.live}
             rangeValue={range} rangeOptions={DATA.rangeOptions} onRangeChange={(e) => setRange(e.target.value)}
@@ -130,8 +129,9 @@ export default function OverviewPage() {
           </div>
 
           <OverviewFooter {...DATA.footer} />
-        </div>
-      </OrbShell>
+      </div>
     </>
   );
 }
+
+OverviewPage.getLayout = orbLayout;

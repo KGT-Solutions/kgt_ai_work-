@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import Head from 'next/head';
 import { Dialog, DialogPanel, DialogBackdrop } from '@headlessui/react';
 import OrbSidebar from './OrbSidebar';
+import { useSession } from './DashboardShell';
 
 // Orb Console shell — hosts the OrbSidebar (Figma node 244:118) responsively:
 //   • desktop (lg+): a fixed 232px rail on the left (Orb §7 layout)
@@ -35,11 +37,17 @@ function MiniLockup() {
 
 export default function OrbShell({ children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Null on the unauthenticated /orb-preview routes (used bare, no provider);
+  // under orbLayout it carries the live client session, so the tab reflects the
+  // tenant — the Orb equivalent of DashboardShell's <title>. Pages can still
+  // override with their own <Head><title> (last one wins in render order).
+  const session = useSession();
 
   return (
     // Own scroll container (h-screen + overflow) so the whole page uses the thin
     // orb-scrollbar instead of the browser's default thick scrollbar.
     <div className="orb-theme orb-scrollbar h-screen w-full overflow-y-auto">
+      <Head><title>{`${session?.tenant?.name || 'Orb'} · Orb Console`}</title></Head>
       {/* Desktop rail */}
       <aside className="fixed inset-y-0 left-0 z-20 hidden lg:block">
         <OrbSidebar />

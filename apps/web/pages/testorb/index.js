@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import Head from 'next/head';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import OrbShell from '../../components/shell/OrbShell';
+import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { Banner, Button, Pill, IconPlay } from '../../components/orb';
 import { TestChatCard, KnowledgeReadinessPanel, SourcesCard } from '../../components/orb/testorb';
 import { clientWorkspace } from '../../lib/api';
@@ -127,8 +127,7 @@ export default function TestOrbPage() {
   return (
     <>
       <Head><title>Test Orb · Orb</title></Head>
-      <OrbShell>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
           <div>
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="orb-page-title text-orb-ink">Test Orb</h1>
@@ -176,8 +175,9 @@ export default function TestOrbPage() {
               <SourcesCard subtitle={sourcesSubtitle} sources={sources} />
             </div>
           </div>
-        </div>
-      </OrbShell>
+      </div>
     </>
   );
 }
+
+TestOrbPage.getLayout = orbLayout;
