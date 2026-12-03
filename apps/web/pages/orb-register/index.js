@@ -37,7 +37,8 @@ export default function OrbRegister() {
 
   const topRight = (
     <span className="orb-small text-orb-secondary">
-      Already started? <Link href="/orb-signin" className="orb-small-medium text-orb-ink underline">Log in to continue</Link>
+      <span className="hidden sm:inline">Already started? </span>
+      <Link href="/orb-signin" className="orb-small-medium text-orb-ink underline">Log in<span className="hidden sm:inline"> to continue</span></Link>
     </span>
   );
 
@@ -45,13 +46,20 @@ export default function OrbRegister() {
     <>
       <Head><title>Set up Orb</title></Head>
       <OrbAuthShell right={topRight}>
-        <div className="flex flex-col items-center gap-7">
-          <div className="text-center">
+        <div className="flex flex-col gap-5 lg:items-center lg:gap-7">
+          {/* Big page intro — desktop only. On mobile the same words appear small
+              at the top of the compact tracker (passed as heading/subheading). */}
+          <div className="hidden text-center lg:block">
             <h1 className="orb-page-title text-orb-ink">Set up Orb for your clinic</h1>
             <p className="mt-1.5 orb-body text-orb-secondary">Five steps. At the end you can test Orb before it goes on your site.</p>
           </div>
 
-          <OrbStepTracker steps={STEPS} current={step} />
+          <OrbStepTracker
+            steps={STEPS}
+            current={step}
+            heading="Set up Orb for your clinic"
+            subheading="Five steps. At the end you can test Orb before it goes on your site."
+          />
 
           {step === 0 && accountSub === 'create' && (
             <CreateAccountStep account={account} setAccount={setAccount} onSent={() => setAccountSub('code')} />

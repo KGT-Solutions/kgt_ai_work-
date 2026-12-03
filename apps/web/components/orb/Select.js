@@ -13,7 +13,8 @@ export default function Select({ value, onChange, options = [], className = '', 
         aria-label={ariaLabel}
         className={cx(
           'appearance-none rounded-lg border border-orb-stroke bg-orb-white pl-3 pr-8 text-orb-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink',
-          size === 'md' ? 'h-[38px] orb-body' : 'h-7 orb-small-medium',
+          // md: mobile-first 48/16px tap target, collapses to desktop 38/13px at lg.
+          size === 'md' ? 'h-12 text-[16px] leading-6 lg:h-[38px] lg:text-[13px] lg:leading-5' : 'h-7 orb-small-medium',
           fullWidth && 'w-full'
         )}
       >

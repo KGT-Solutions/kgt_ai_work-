@@ -30,12 +30,12 @@ export default function CompanyStep({ company, setCompany, onBack, onContinue })
       title="Set up Orb for your company"
       subtitle="Orb introduces itself with your company’s name. All three are needed."
       footer={(
-        <div className="flex items-center justify-between gap-3">
-          <Button onClick={onBack}>Back</Button>
-          <div className="flex items-center gap-3">
-            <span className="orb-small text-orb-secondary">Your progress is saved from this step on.</span>
-            <Button variant="primary" size="md" onClick={onContinue} disabled={!valid}>Continue</Button>
-          </div>
+        // Mobile: note, then Continue, then Back (stacked, full width). Figma shows
+        // Continue only; Back is kept for navigation. Desktop: Back left · note+Continue right.
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <Button onClick={onBack} size="onbBack" className="order-3 lg:order-1">Back</Button>
+          <span className="order-1 orb-small text-orb-secondary lg:order-2 lg:ml-auto">Your progress is saved from this step on.</span>
+          <Button variant="primary" size="onb" onClick={onContinue} disabled={!valid} className="order-2 lg:order-3">Continue</Button>
         </div>
       )}
     >

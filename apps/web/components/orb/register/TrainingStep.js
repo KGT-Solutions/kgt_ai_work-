@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Button, Pill, Toggle, ScoreBar } from '..';
+import { Button, Pill, Toggle, ScoreBar, NoticeBox } from '..';
 import { OrbFormCard } from '../auth';
 import { usePreflightAudit, entryToApiPage, botPreferenceFrom } from '../../../lib/onboarding';
 
@@ -55,15 +55,18 @@ export default function TrainingStep({ bots, setBots, company, entries, onBack, 
   const onScores = ['support', 'sales'].filter((b) => bots[b]).map((b) => scoreOf(b)).filter((s) => s != null);
   const orbReadiness = onScores.length ? Math.min(...onScores) : null;
 
+  // 0I — both bots off: Orb has nothing to answer with, so block Continue.
+  const noBots = !bots.sales && !bots.support;
+
   return (
     <OrbFormCard
       width={880}
       title="Is Orb ready for patients?"
       subtitle="Orb answers through two bots that share your knowledge. Switch on the ones you want; Orb’s readiness is the lower score of the bots you switch on."
       footer={(
-        <div className="flex items-center justify-between">
-          <Button onClick={onBack}>Back</Button>
-          <Button variant="primary" size="md" onClick={onContinue}>Continue</Button>
+        <div className="grid grid-cols-2 gap-3 lg:flex lg:items-center lg:justify-between">
+          <Button onClick={onBack} size="onbBack">Back</Button>
+          <Button variant="primary" size="onb" onClick={onContinue} disabled={noBots}>Continue</Button>
         </div>
       )}
     >
@@ -89,6 +92,12 @@ export default function TrainingStep({ bots, setBots, company, entries, onBack, 
             </>
           )}
         </div>
+        {noBots && (
+          <NoticeBox
+            title="Switch on at least one bot"
+            body="Orb needs a bot to answer patients. You can switch either one off again later."
+          />
+        )}
       </div>
     </OrbFormCard>
   );

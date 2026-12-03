@@ -42,7 +42,8 @@ export default function OrbSignIn() {
 
   const topRight = (
     <span className="orb-small text-orb-secondary">
-      New to Orb? <Link href="/orb-register" className="orb-small-medium text-orb-ink underline">Create an account</Link>
+      <span className="hidden sm:inline">New to Orb? </span>
+      <Link href="/orb-register" className="orb-small-medium text-orb-ink underline">Create an account</Link>
     </span>
   );
   const disabled = !email.trim() || !password;
@@ -51,18 +52,20 @@ export default function OrbSignIn() {
     <>
       <Head><title>Log in · Orb</title></Head>
       <OrbAuthShell right={topRight}>
-        <div className="flex flex-col items-center gap-7 pt-8">
-          <div className="text-center">
-            <h1 className="orb-page-title text-orb-ink">Welcome back</h1>
-            <p className="mt-1.5 orb-body text-orb-secondary">Log in to your Orb console.</p>
+        <div className="flex flex-col gap-5 lg:items-center lg:gap-7 lg:pt-8">
+          {/* "Welcome back" is the heading on mobile (left) and the big intro on desktop (centred). */}
+          <div className="text-left lg:text-center">
+            <h1 className="font-orb-display font-bold tracking-[-0.01em] text-[22px] leading-[28px] text-orb-ink lg:text-[26px] lg:leading-[32px]">Welcome back</h1>
+            <p className="mt-1.5 text-[15px] leading-[22px] text-orb-secondary lg:text-[13px] lg:leading-[20px]">Log in to your Orb console.</p>
           </div>
 
           <OrbFormCard
+            hideHeaderOnMobile
             title="Log in"
             subtitle="Use the email and password you signed up with."
             footer={(
-              <div className="flex justify-end">
-                <Button type="submit" form="orb-signin-form" variant="primary" size="md" disabled={disabled} className={disabled ? 'opacity-45' : ''}>
+              <div className="flex lg:justify-end">
+                <Button type="submit" form="orb-signin-form" variant="primary" size="onb" disabled={disabled} className={disabled ? 'opacity-45' : ''}>
                   {loading ? 'Logging in…' : 'Log in'}
                 </Button>
               </div>
@@ -70,7 +73,10 @@ export default function OrbSignIn() {
           >
             <form id="orb-signin-form" onSubmit={submit} className="flex flex-col gap-5" noValidate>
               <Field label="Email"><Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@clinic.com" autoFocus /></Field>
-              <Field label="Password"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+              <div className="flex flex-col gap-2">
+                <Field label="Password"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+                <Link href={email.trim() ? `/orb-forgot-password?email=${encodeURIComponent(email.trim())}` : '/orb-forgot-password'} className="orb-small-medium text-orb-ink underline">Forgot your password?</Link>
+              </div>
               {error && <p className="rounded-lg bg-orb-subtle px-3 py-2 orb-small text-orb-ink" role="alert">{error}</p>}
             </form>
           </OrbFormCard>

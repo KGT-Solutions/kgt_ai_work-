@@ -40,9 +40,10 @@ export default function ReviewStep({ account, verification, company, bots, entri
       title="Review and create"
       subtitle="Check the details, then create your workspace. Orb isn’t on your site until you install it."
       footer={(
-        <div className="flex items-center justify-between">
-          <Button onClick={onBack} disabled={complete.isPending}>Back</Button>
-          <Button variant="primary" size="md" onClick={create} disabled={complete.isPending || !entries.length}>
+        // Mobile: Create (full width) on top, Back below. Desktop: Back left · Create right.
+        <div className="flex flex-col-reverse gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <Button onClick={onBack} size="onbBack" disabled={complete.isPending}>Back</Button>
+          <Button variant="primary" size="onb" onClick={create} disabled={complete.isPending || !entries.length}>
             {complete.isPending ? 'Creating…' : 'Create workspace & test Orb'}
           </Button>
         </div>
@@ -51,7 +52,7 @@ export default function ReviewStep({ account, verification, company, bots, entri
       <div className="flex flex-col gap-5">
         <div className="overflow-hidden rounded-xl border border-orb-hairline">
           {rows.map(([label, value], i) => (
-            <div key={label} className={cx('grid grid-cols-[180px_1fr] gap-4 px-4 py-3', i > 0 && 'border-t border-orb-hairline')}>
+            <div key={label} className={cx('grid grid-cols-1 gap-1 px-4 py-3 lg:grid-cols-[180px_1fr] lg:gap-4', i > 0 && 'border-t border-orb-hairline')}>
               <span className="orb-small text-orb-secondary">{label}</span>
               <span className="orb-body text-orb-ink">{value}</span>
             </div>

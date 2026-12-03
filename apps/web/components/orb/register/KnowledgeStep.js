@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Button, Pill, Modal, Field, Input, Textarea, Select } from '..';
+import { Button, Pill, Modal, Field, Input, Textarea, Select, NoticeBox } from '..';
 import { OrbFormCard } from '../auth';
 import { DOC_CATEGORIES, DEFAULT_CATEGORY, categoryLabel } from '../../../lib/documentCategories';
 import { useAnalyzeFile } from '../../../lib/onboarding';
@@ -88,18 +88,23 @@ export default function KnowledgeStep({ entries, setEntries, onBack, onContinue 
 
   const totalChars = entries.reduce((sum, e) => sum + (e.content?.length || 0), 0);
 
+  // 0J — advisory (non-blocking): every entry landed in one category.
+  const categories = new Set(entries.map((e) => e.category));
+  const allOneCategory = entries.length > 1 && categories.size === 1;
+  const oneCategoryLabel = allOneCategory ? categoryLabel([...categories][0]) : '';
+
   return (
     <OrbFormCard
       width={880}
       title="Add what Orb should know"
       subtitle="Three ways in. Use one or all of them; you can add more any time from Knowledge."
       footer={(
-        <div className="flex items-center justify-between gap-3">
-          <Button onClick={onBack}>Back</Button>
-          <div className="flex items-center gap-3">
-            <span className="orb-small text-orb-secondary">{entries.length ? 'Ready to continue' : 'Needs at least one entry'}</span>
-            <Button variant="primary" size="md" onClick={onContinue} disabled={!entries.length}>Continue</Button>
-          </div>
+        // Mobile: note full-width on top, then Back · Continue side by side.
+        // Desktop: Back left · note+Continue right (unchanged).
+        <div className="grid grid-cols-2 gap-3 lg:flex lg:items-center lg:justify-between">
+          <span className="order-first col-span-2 orb-small text-orb-secondary lg:order-none lg:col-auto lg:ml-auto">{entries.length ? 'Ready to continue' : 'Needs at least one entry'}</span>
+          <Button onClick={onBack} size="onbBack" className="lg:order-first">Back</Button>
+          <Button variant="primary" size="onb" onClick={onContinue} disabled={!entries.length}>Continue</Button>
         </div>
       )}
     >
@@ -108,10 +113,14 @@ export default function KnowledgeStep({ entries, setEntries, onBack, onContinue 
       <div className="flex flex-col gap-5">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {WAYS.map((w) => (
-            <div key={w.key} className="flex flex-col rounded-xl border border-orb-hairline p-4">
-              <p className="orb-body-strong text-orb-ink">{w.title}</p>
-              <p className="mt-1 flex-1 orb-small text-orb-secondary">{w.desc}</p>
-              <div className="mt-3">
+            // Mobile: a horizontal row (text left, action right). Desktop: the
+            // original stacked card with the action pinned to the bottom.
+            <div key={w.key} className="flex items-center justify-between gap-3 rounded-xl border border-orb-hairline p-4 sm:flex-col sm:items-stretch">
+              <div className="min-w-0 flex-1">
+                <p className="orb-body-strong text-orb-ink">{w.title}</p>
+                <p className="mt-1 orb-small text-orb-secondary">{w.desc}</p>
+              </div>
+              <div className="shrink-0 sm:mt-3">
                 <Button onClick={() => openWay(w.key)} disabled={w.key === 'upload' && analyzeFile.isPending}>
                   {w.key === 'upload' && analyzeFile.isPending ? 'Reading…' : w.action}
                 </Button>
@@ -127,6 +136,14 @@ export default function KnowledgeStep({ entries, setEntries, onBack, onContinue 
           <p className="mt-0.5 orb-small text-orb-secondary">FAQ is read first for patient questions. Policies &amp; pricing is trusted for money questions. Overview says what you do.</p>
         </div>
 
+        {allOneCategory && (
+          <NoticeBox
+            title={`Every entry is in ${oneCategoryLabel}`}
+            pill={{ label: 'Check your categories', tone: 'yellow' }}
+            body="Orb reads FAQ first for patient questions and trusts Policies & pricing for money questions. Spread entries across categories so answers are found faster."
+          />
+        )}
+
         <div className="overflow-hidden rounded-xl border border-orb-hairline">
           <div className="flex items-center justify-between bg-orb-subtle px-4 py-2.5">
             <span className="orb-small text-orb-tertiary">Added so far</span>
@@ -137,13 +154,13 @@ export default function KnowledgeStep({ entries, setEntries, onBack, onContinue 
           ) : (
             <ul className="divide-y divide-orb-hairline">
               {entries.map((e) => (
-                <li key={e.id} className="flex items-center gap-4 px-4 py-3">
+                <li key={e.id} className="flex items-center gap-3 px-4 py-3 sm:gap-4">
                   <div className="min-w-0 flex-1">
                     <p className="truncate orb-body-strong text-orb-ink">{e.title}</p>
                     <p className="truncate orb-small text-orb-secondary">{subFor(e)}</p>
                   </div>
                   <Pill tone="neutral">{categoryLabel(e.category)}</Pill>
-                  <span className="w-32 shrink-0 text-right orb-small text-orb-secondary">{(e.content?.length || 0).toLocaleString()} characters</span>
+                  <span className="hidden w-32 shrink-0 text-right orb-small text-orb-secondary sm:block">{(e.content?.length || 0).toLocaleString()} characters</span>
                   <button type="button" onClick={() => remove(e.id)} className="shrink-0 orb-small-medium text-orb-ink underline focus:outline-none">Remove</button>
                 </li>
               ))}

@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Button, cx } from '..';
+import { Button, NoticeBox, cx } from '..';
 import { OrbFormCard } from '../auth';
 import { useSendOtp, useVerifyOtp } from '../../../lib/onboarding';
+import { describeSignupError } from '../../../lib/onboardingErrors';
 
 // Step 1b (Figma 0B): the 6-digit email code. The boxes mirror a single hidden
 // input; two groups of three with a dash between. Verifying returns the
 // verificationToken that /register/complete requires.
 function OtpBox({ value, active }) {
   return (
-    <span className={cx('flex size-14 items-center justify-center rounded-xl orb-figure-sm text-orb-ink', active ? 'bg-orb-white ring-2 ring-orb-ink' : 'bg-orb-subtle')}>
+    <span className={cx('flex size-12 items-center justify-center rounded-xl orb-figure-sm text-orb-ink lg:size-14', active ? 'bg-orb-white ring-2 ring-orb-ink' : 'bg-orb-subtle')}>
       {value}
     </span>
   );
@@ -35,26 +36,27 @@ export default function EnterCodeStep({ email, onVerified, onDifferentEmail }) {
     if (next.length === 6) verify(next); // auto-submit on the sixth digit
   };
 
-  const error = verifyOtp.error?.message;
+  // Only present when a verify attempt actually failed (0H "code didn't match").
+  const errorNotice = describeSignupError(verifyOtp.error);
 
   return (
     <OrbFormCard
       title="Check your email"
       subtitle={`We sent a 6-digit code to ${email || 'your email'}. It works for 10 minutes.`}
       footer={(
-        <div className="flex items-center justify-between">
-          <button type="button" onClick={onDifferentEmail} className="orb-small-medium text-orb-ink underline focus:outline-none">Use a different email</button>
-          <Button variant="primary" size="md" onClick={() => verify()} disabled={code.length !== 6 || verifyOtp.isPending}>
+        <div className="flex flex-col-reverse gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <button type="button" onClick={onDifferentEmail} className="orb-small-medium text-orb-ink underline focus:outline-none max-lg:py-1 max-lg:text-center">Use a different email</button>
+          <Button variant="primary" size="onb" onClick={() => verify()} disabled={code.length !== 6 || verifyOtp.isPending}>
             {verifyOtp.isPending ? 'Verifying…' : 'Verify'}
           </Button>
         </div>
       )}
     >
-      <div className="flex flex-col items-center gap-2">
+      <div className="flex flex-col items-start gap-2 lg:items-center">
         <p className="orb-small-medium text-orb-secondary">Code</p>
         <label className="relative flex items-center gap-2">
           {[0, 1, 2].map((i) => <OtpBox key={i} value={d(i)} active={code.length === i} />)}
-          <span className="px-1 text-orb-tertiary">—</span>
+          <span className="hidden px-1 text-orb-tertiary lg:inline">—</span>
           {[3, 4, 5].map((i) => <OtpBox key={i} value={d(i)} active={code.length === i} />)}
           <input
             className="absolute inset-0 cursor-pointer opacity-0"
@@ -66,8 +68,8 @@ export default function EnterCodeStep({ email, onVerified, onDifferentEmail }) {
             autoFocus
           />
         </label>
-        {error && <p className="mt-1 orb-small text-red-600">{error}</p>}
-        <p className="mt-1 text-center orb-small text-orb-secondary">
+        {errorNotice && <NoticeBox className="mt-1 w-full text-left" tone={errorNotice.tone} title={errorNotice.title} body={errorNotice.body} pill={errorNotice.pill} role="alert" />}
+        <p className="mt-1 orb-small text-orb-secondary max-lg:text-left lg:text-center">
           Didn’t get it? Check your spam folder, or{' '}
           <button type="button" onClick={() => resend.mutateAsync(email).catch(() => {})} disabled={resend.isPending}
             className="orb-small-medium text-orb-ink underline focus:outline-none disabled:text-orb-tertiary disabled:no-underline">
