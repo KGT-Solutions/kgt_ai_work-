@@ -13,6 +13,7 @@ export { default as Chip } from './Chip';
 export { default as Drawer } from './Drawer';
 export { default as Modal } from './Modal';
 export { default as Sheet } from './Sheet';
+export { default as Toast } from './Toast';
 export { default as CodeBlock } from './CodeBlock';
 export { default as Banner } from './Banner';
 export { default as NoticeBox } from './NoticeBox';

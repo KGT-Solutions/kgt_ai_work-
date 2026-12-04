@@ -20,7 +20,7 @@ const CATEGORY_OPTIONS = DOC_CATEGORIES.map((c) => ({ value: c.id, label: c.shor
 const hostOf = (url) => url.replace(/^https?:\/\//, '').replace(/\/.*$/, '') || url;
 const pathOf = (u, base) => { try { return new URL(u).pathname || '/'; } catch { return u?.startsWith('/') ? u : base; } };
 
-export default function ScanWebsiteDrawer({ open, onClose }) {
+export default function ScanWebsiteDrawer({ open, onClose, onAdded }) {
   const qc = useQueryClient();
   const ws = useMemo(() => clientWorkspace(), []);
   const analyze = useAnalyzeUrl();
@@ -97,6 +97,7 @@ export default function ScanWebsiteDrawer({ open, onClose }) {
       await Promise.all(included.map((p) => ws.createDocument({ title: p.title, content: p.content, category: p.category })));
       qc.invalidateQueries({ queryKey: ['orb-documents'] });
       qc.invalidateQueries({ queryKey: ['orb-readiness'] });
+      onAdded?.(included.length); // 2B.4 — "N pages added to Knowledge" toast
       onClose?.();
     } catch (err) {
       setNotice(err.message || 'Could not add those pages.');
@@ -113,10 +114,12 @@ export default function ScanWebsiteDrawer({ open, onClose }) {
   if (phase === 'input') {
     const canScan = consent && url.trim();
     footer = (
-      <div className="flex items-center gap-2">
-        <span className="flex-1 orb-small text-orb-tertiary">Scan turns on once consent is ticked.</span>
-        <Button size="md" onClick={onClose}>Cancel</Button>
-        <Button size="md" variant="primary" disabled={!canScan} className={canScan ? '' : 'opacity-40'} onClick={startScan}>Scan</Button>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-2">
+        <span className="orb-small text-orb-tertiary lg:flex-1">Scan turns on once consent is ticked.</span>
+        <div className="grid grid-cols-2 gap-2 lg:flex lg:gap-2">
+          <Button size="onbBack" onClick={onClose}>Cancel</Button>
+          <Button size="onb" variant="primary" disabled={!canScan} className={canScan ? '' : 'opacity-40'} onClick={startScan}>Scan</Button>
+        </div>
       </div>
     );
     body = (
@@ -139,9 +142,9 @@ export default function ScanWebsiteDrawer({ open, onClose }) {
     const waiting = !found.length; // still awaiting the API response
     const pct = waiting ? 0 : Math.round((read / found.length) * 100);
     footer = (
-      <div className="flex items-center gap-2">
-        <span className="flex-1 orb-small text-orb-tertiary">Insurance, pricing and FAQ pages go first.</span>
-        <Button size="md" onClick={() => { clearInterval(reveal.current); setPhase('input'); }}>Cancel scan</Button>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-2">
+        <span className="orb-small text-orb-tertiary lg:flex-1">Insurance, pricing and FAQ pages go first.</span>
+        <Button size="onbBack" onClick={() => { clearInterval(reveal.current); setPhase('input'); }}>Cancel scan</Button>
       </div>
     );
     body = (
@@ -170,12 +173,14 @@ export default function ScanWebsiteDrawer({ open, onClose }) {
     title = 'Review pages';
     description = `${found.length} pages found. Untick what Orb shouldn’t use. Check each category.`;
     footer = (
-      <div className="flex items-center gap-2">
-        <span className="flex-1 orb-small text-orb-tertiary">{included.length} pages · {totalChars.toLocaleString()} characters. Nothing is saved until you add.</span>
-        <Button size="md" onClick={() => setPhase('input')} disabled={adding}>Back</Button>
-        <Button size="md" variant="primary" disabled={!included.length || adding} className={!included.length || adding ? 'opacity-40' : ''} onClick={addKept}>
-          {adding ? 'Adding…' : `Add ${included.length} page${included.length === 1 ? '' : 's'}`}
-        </Button>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-2">
+        <span className="orb-small text-orb-tertiary lg:flex-1">{included.length} pages · {totalChars.toLocaleString()} characters. Nothing is saved until you add.</span>
+        <div className="grid grid-cols-2 gap-2 lg:flex lg:gap-2">
+          <Button size="onbBack" onClick={() => setPhase('input')} disabled={adding}>Back</Button>
+          <Button size="onb" variant="primary" disabled={!included.length || adding} className={!included.length || adding ? 'opacity-40' : ''} onClick={addKept}>
+            {adding ? 'Adding…' : `Add ${included.length} page${included.length === 1 ? '' : 's'}`}
+          </Button>
+        </div>
       </div>
     );
     body = (

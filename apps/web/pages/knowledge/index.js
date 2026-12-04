@@ -3,9 +3,10 @@ import Head from 'next/head';
 import { useQuery } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import {
-  KnowledgeReadinessCard, AddKnowledgeCard, KnowledgeTable,
+  KnowledgeReadinessCard, AddKnowledgeCard, KnowledgeTable, KnowledgeRowMenu,
   ScanWebsiteDrawer, UploadFilesDrawer, WriteEntryDrawer
 } from '../../components/orb/knowledge';
+import { Toast } from '../../components/orb';
 import { clientWorkspace } from '../../lib/api';
 import { categoryLabel } from '../../lib/documentCategories';
 import { botScopeLabel } from '../../lib/botScopes';
@@ -63,6 +64,8 @@ const DATA = {
 
 export default function KnowledgePage() {
   const [drawer, setDrawer] = useState(null); // 'scan' | 'upload' | 'write' | null
+  const [menuEntry, setMenuEntry] = useState(null); // row ⋯ menu (mobile)
+  const [toast, setToast] = useState(null); // "N added to Knowledge" (2B.4)
   const [tab, setTab] = useState('all');
   const [search, setSearch] = useState('');
   const [readinessBot, setReadinessBot] = useState('support'); // readiness card bot switcher
@@ -115,13 +118,13 @@ export default function KnowledgePage() {
   return (
     <>
       <Head><title>Knowledge · Orb</title></Head>
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 lg:gap-7">
           <div>
             <h1 className="orb-page-title text-orb-ink">Knowledge</h1>
             <p className="mt-1 orb-body text-orb-secondary">What Orb answers from. Every change is used from the next chat.</p>
           </div>
 
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[612fr_480fr]">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
             <KnowledgeReadinessCard
               score={botReport?.score ?? 0}
               marker="Ready 80"
@@ -147,13 +150,25 @@ export default function KnowledgePage() {
             loading={isLoading}
             error={error?.message}
             footerNote={`Showing ${visible.length} of ${rows.length}`}
+            onMenu={setMenuEntry}
           />
       </div>
 
-      {/* Add-knowledge drawers */}
-      <ScanWebsiteDrawer open={drawer === 'scan'} onClose={close} />
+      {/* Add-knowledge drawers (full-screen pages on mobile) */}
+      <ScanWebsiteDrawer open={drawer === 'scan'} onClose={close} onAdded={(n) => setToast({ message: `${n} page${n === 1 ? '' : 's'} added to Knowledge` })} />
       <UploadFilesDrawer open={drawer === 'upload'} onClose={close} />
       <WriteEntryDrawer open={drawer === 'write'} onClose={close} />
+
+      {/* 2B.4 — "N pages added to Knowledge" toast (Undo not wired yet) */}
+      <Toast open={!!toast} message={toast?.message} actionLabel="Undo" onAction={() => { /* TODO: undo last add */ }} onClose={() => setToast(null)} />
+
+      {/* Row ⋯ menu + confirm delete (mobile). Delete is not yet wired to the API. */}
+      <KnowledgeRowMenu
+        entry={menuEntry}
+        onClose={() => setMenuEntry(null)}
+        onEdit={() => { setMenuEntry(null); setDrawer('write'); }}
+        onDelete={() => { /* TODO: ws.deleteDocument + invalidate ['orb-documents'] */ }}
+      />
     </>
   );
 }

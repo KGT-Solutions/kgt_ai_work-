@@ -1,41 +1,54 @@
 import { useState } from 'react';
-import { Card, Pill, Button, Chip, Input, cx } from '..';
+import { Card, Pill, Button, Chip, Input, MobileIcon, cx } from '..';
 import { IconFile, IconSearch, IconChevronRight } from '../icons';
 
-// "Knowledge Orb can use" — tabs + search in the header, then the entries table.
+// "Knowledge Orb can use" — tabs + search, then the entries.
+//   • desktop: a table; a row expands inline to show its content.
+//   • mobile (2A): the table becomes stacked entry rows (title, source, category
+//     pill, characters · date) and a ⋯ button that opens the row sheet (onMenu).
 // props: subtitle, tabs [{key,label,count}], activeTab, onTab, search, onSearch,
-//        entries [{ id, title, sub, category:{label,tone}, usedBy, chars, added, content }],
-//        loading, error, footerNote, onLoadMore
-//
-// Origin: file/written can't be told apart from the data yet, so every row uses
-// one generic origin icon (mock). The "Used by" badge is the bot scope (botScope).
+//        entries [{ id, title, sub, category:{label,tone}, usedBy, chars, added, status?, content }],
+//        loading, error, footerNote, onLoadMore, onMenu(entry)
 export default function KnowledgeTable({
-  subtitle, tabs = [], activeTab, onTab, search, onSearch, entries = [], loading, error, footerNote, onLoadMore
+  subtitle, tabs = [], activeTab, onTab, search, onSearch, entries = [], loading, error, footerNote, onLoadMore, onMenu
 }) {
   const [expanded, setExpanded] = useState(null);
+
+  const Tabs = ({ className }) => (
+    <div className={className}>
+      {tabs.map((t) => (
+        <Chip key={t.key} selected={activeTab === t.key} count={t.count} onClick={() => onTab?.(t.key)} className="shrink-0">{t.label}</Chip>
+      ))}
+    </div>
+  );
+  const Search = ({ className }) => (
+    <div className={cx('relative', className)}>
+      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-orb-tertiary"><IconSearch size={15} /></span>
+      <Input value={search} onChange={(e) => onSearch?.(e.target.value)} placeholder="Search entries" className="h-9 pl-8 lg:h-8" />
+    </div>
+  );
 
   return (
     <Card
       title="Knowledge Orb can use"
       subtitle={subtitle}
       headerRight={
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {/* Filter tabs, to the left of the search box */}
-          <div className="flex flex-wrap gap-2">
-            {tabs.map((t) => (
-              <Chip key={t.key} selected={activeTab === t.key} count={t.count} onClick={() => onTab?.(t.key)}>{t.label}</Chip>
-            ))}
-          </div>
-          <div className="relative w-56">
-            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-orb-tertiary"><IconSearch size={15} /></span>
-            <Input value={search} onChange={(e) => onSearch?.(e.target.value)} placeholder="Search entries" className="h-8 pl-8" />
-          </div>
+        // Desktop: tabs + search in the header. Mobile: see the body filter row below.
+        <div className="hidden flex-wrap items-center justify-end gap-2 lg:flex">
+          <Tabs className="flex flex-wrap gap-2" />
+          <Search className="w-56" />
         </div>
       }
     >
-      {/* Table */}
+      {/* Mobile filter row — chip tabs scroll sideways, search full width */}
+      <div className="mb-4 flex flex-col gap-3 lg:hidden">
+        <Tabs className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1" />
+        <Search className="w-full" />
+      </div>
+
       <div className="overflow-hidden rounded-xl border border-orb-hairline">
-        <div className="grid grid-cols-[1fr_200px_110px_80px_32px] items-center gap-3 bg-orb-subtle px-4 py-2.5">
+        {/* Column header — desktop only */}
+        <div className="hidden grid-cols-[1fr_200px_110px_80px_32px] items-center gap-3 bg-orb-subtle px-4 py-2.5 lg:grid">
           {['Entry', 'Category', 'Characters', 'Added', ''].map((h, i) => (
             <span key={i} className="orb-heading text-orb-secondary">{h}</span>
           ))}
@@ -55,11 +68,32 @@ export default function KnowledgeTable({
               const open = expanded === e.id;
               return (
                 <li key={e.id}>
+                  {/* Mobile row — stacked; ⋯ opens the row sheet */}
+                  <div className="flex items-start gap-3 px-4 py-3 lg:hidden">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-orb-subtle text-orb-ink"><IconFile size={16} /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate orb-body-strong text-orb-ink">{e.title}</p>
+                      <p className="truncate orb-small text-orb-secondary">{e.sub}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <Pill tone={e.category.tone || 'neutral'}>{e.category.label}</Pill>
+                        {e.status && <Pill tone={e.status.tone || 'yellow'}>{e.status.label}</Pill>}
+                        <span className="orb-small text-orb-tertiary">{e.chars} chars · {e.added}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button" onClick={() => onMenu?.(e)} aria-label={`Options for ${e.title}`}
+                      className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-lg text-orb-secondary hover:bg-orb-subtle hover:text-orb-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink"
+                    >
+                      <MobileIcon name="more" size={20} />
+                    </button>
+                  </div>
+
+                  {/* Desktop row — table grid; click expands content inline */}
                   <button
                     type="button"
                     onClick={() => setExpanded(open ? null : e.id)}
                     aria-expanded={open}
-                    className="grid w-full grid-cols-[1fr_200px_110px_80px_32px] items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-orb-subtle/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orb-ink"
+                    className="hidden w-full grid-cols-[1fr_200px_110px_80px_32px] items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-orb-subtle/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orb-ink lg:grid"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-orb-subtle text-orb-ink"><IconFile size={16} /></span>
@@ -77,7 +111,7 @@ export default function KnowledgeTable({
                     <span className={cx('flex justify-end text-orb-tertiary transition-transform', open ? 'rotate-90' : '')}><IconChevronRight size={16} /></span>
                   </button>
                   {open && (
-                    <div className="border-t border-orb-hairline bg-orb-subtle/30 px-4 py-3">
+                    <div className="hidden border-t border-orb-hairline bg-orb-subtle/30 px-4 py-3 lg:block">
                       <pre className="max-h-72 overflow-auto whitespace-pre-wrap font-mono text-[12.5px] leading-relaxed text-orb-secondary">{e.content}</pre>
                     </div>
                   )}
@@ -88,7 +122,6 @@ export default function KnowledgeTable({
         )}
       </div>
 
-      {/* Footer */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <span className="orb-small text-orb-secondary">{footerNote}</span>
         {onLoadMore && <Button onClick={onLoadMore}>Show more</Button>}

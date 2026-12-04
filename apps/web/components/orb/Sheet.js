@@ -14,13 +14,15 @@ import Button from './Button';
 //   title                    — sheet heading
 //   children                 — the card-specific body
 //   actionLabel, onAction    — primary button (omit to hide it)
+//   actionIcon               — optional node before the primary label (e.g. trash)
 //   actionDisabled, actionBusy
-//   secondaryLabel, onSecondary — optional text link under the primary button
+//   secondaryLabel, onSecondary — secondary action under the primary
+//   secondaryVariant         — 'link' (text, default) | 'button' (full-width, e.g. Cancel)
 //   maxWidth                 — desktop dialog width (px, default 520)
 export default function Sheet({
   open, onClose, title, children,
-  actionLabel, onAction, actionDisabled = false, actionBusy = false,
-  secondaryLabel, onSecondary, maxWidth = 520
+  actionLabel, onAction, actionIcon, actionDisabled = false, actionBusy = false,
+  secondaryLabel, onSecondary, secondaryVariant = 'link', maxWidth = 520
 }) {
   const hasFooter = Boolean(actionLabel || secondaryLabel);
   return (
@@ -53,14 +55,16 @@ export default function Sheet({
             <div className="flex flex-col items-center gap-3 border-t border-orb-hairline px-5 pb-6 pt-4 lg:px-6 lg:pb-5">
               {actionLabel && (
                 <Button variant="primary" size="onb" onClick={onAction} disabled={actionDisabled || actionBusy} className="lg:w-full">
-                  {actionBusy ? 'Working…' : actionLabel}
+                  {actionIcon}{actionBusy ? 'Working…' : actionLabel}
                 </Button>
               )}
-              {secondaryLabel && (
+              {secondaryLabel && (secondaryVariant === 'button' ? (
+                <Button variant="secondary" size="onb" onClick={onSecondary} className="lg:w-full">{secondaryLabel}</Button>
+              ) : (
                 <button type="button" onClick={onSecondary} className="orb-small-medium text-orb-ink hover:underline focus:outline-none">
                   {secondaryLabel}
                 </button>
-              )}
+              ))}
             </div>
           )}
         </DialogPanel>
