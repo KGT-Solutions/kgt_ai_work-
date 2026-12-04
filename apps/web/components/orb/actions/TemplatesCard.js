@@ -13,7 +13,18 @@ function Status({ status, onAdd }) {
 export default function TemplatesCard({ templates = [], onAdd }) {
   return (
     <Card title="Templates for the user action" subtitle="Pick one and change what you need. Setup is a choice, not a build.">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      {/* Mobile (3A): list rows — title + status */}
+      <ul className="-mt-1 divide-y divide-orb-hairline lg:hidden">
+        {templates.map((t) => (
+          <li key={t.id} className="flex items-center justify-between gap-3 py-3">
+            <p className="min-w-0 flex-1 truncate orb-body-strong text-orb-ink">{t.title}</p>
+            <Status status={t.status} onAdd={() => onAdd?.(t)} />
+          </li>
+        ))}
+      </ul>
+
+      {/* Desktop: tile grid */}
+      <div className="hidden grid-cols-2 gap-3 sm:grid-cols-3 lg:grid">
         {templates.map((t) => {
           const Icon = ICONS[t.icon] || IconCalendar;
           return (

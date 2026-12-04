@@ -30,21 +30,24 @@ export default function ActionsPage() {
   return (
     <>
       <Head><title>Actions · Orb</title></Head>
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      {/* Mobile: "Your actions" first (DS: the main thing before supporting cards). */}
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 lg:gap-7">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h1 className="orb-page-title text-orb-ink">Actions</h1>
               <p className="mt-1 orb-body text-orb-secondary">What Orb can do for a visitor beyond answering. Orb only offers actions that are on.</p>
             </div>
-            <Button variant="primary" size="md" onClick={() => setEdit({})}>New action</Button>
+            <Button variant="primary" size="md" onClick={() => setEdit({})} className="self-start">New action</Button>
           </div>
 
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[630fr_480fr]">
+          <div className="order-1 lg:order-2">
+            <ActionsTable subtitle="1 on · last 7 days" actions={actions} onToggle={toggle} />
+          </div>
+
+          <div className="order-2 grid grid-cols-1 gap-3 lg:order-1 lg:grid-cols-[630fr_480fr] lg:gap-7">
             <TemplatesCard templates={DATA.templates} />
             <IntegrationsCard integrations={DATA.integrations} />
           </div>
-
-          <ActionsTable subtitle="1 on · last 7 days" actions={actions} onToggle={toggle} />
       </div>
 
       <EditActionDrawer open={!!edit} onClose={() => setEdit(null)} action={edit || {}} />
