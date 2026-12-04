@@ -7,7 +7,7 @@ import { api } from '../../../lib/api';
 
 // Staff-provisioned company (no client login). Its first API key is shown once.
 export default function NewCompany() {
-  const [form, setForm] = useState({ name: '', industryLabel: '', persona: '', minConfidence: '0.30' });
+  const [form, setForm] = useState({ name: '', industryLabel: '', persona: '', minConfidence: '0.40' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState(null);
@@ -60,7 +60,7 @@ export default function NewCompany() {
           <Field label="Extra persona / rules (optional)" htmlFor="c-persona">
             <Textarea id="c-persona" value={form.persona} onChange={set('persona')} className="min-h-[90px]" placeholder="e.g. Always mention our 24/7 support line when a customer sounds frustrated." />
           </Field>
-          <Field label="Support confidence gate" htmlFor="c-gate" hint="0–1. Below this match score the Support Bot hands off instead of answering. 0.30 is a good default.">
+          <Field label="Support confidence gate" htmlFor="c-gate" hint="0–1, on the keyword + meaning match score. Below this the Support Bot hands off instead of answering; under 0.30 a message counts as off-topic and is ignored. 0.40 is the calibrated default.">
             <Input id="c-gate" type="number" min="0" max="1" step="0.05" value={form.minConfidence} onChange={set('minConfidence')} className="max-w-[140px]" />
           </Field>
           {error && <p className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-[13px] text-rose-100" role="alert">{error}</p>}

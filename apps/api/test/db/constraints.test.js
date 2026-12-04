@@ -58,6 +58,28 @@ describe('database constraints (real PostgreSQL)', { skip: skipReason }, () => {
     await rejects(prisma.chatMessage.create({ data: { sessionId: session.id, role: 'user', content: 'x', botType: 'marketing' } }), /botType/);
   });
 
+  test('one lead per bot and email when there is no conversation (NULL sessionId): a second is refused', async () => {
+    const data = { tenantId: t.tenant.id, botType: 'sales', email: 'nosession@b.test', sessionId: null };
+    await prisma.lead.create({ data });
+    await rejects(prisma.lead.create({ data }), /P2002|Unique|Lead_sessionless_unique/);
+    // Another bot, or the same email in a conversation, is a different lead.
+    await prisma.lead.create({ data: { ...data, botType: 'support' } });
+    const session = await prisma.chatSession.create({ data: { tenantId: t.tenant.id, botType: 'sales' } });
+    await prisma.lead.create({ data: { ...data, sessionId: session.id } });
+  });
+
+  test('two "Book consultancy" forms sent at the same moment without a conversation make ONE lead', async () => {
+    const { captureLead } = require('../../src/services/leads');
+    const email = 'doubleclick@b.test';
+    const send = () => captureLead({
+      tenant: t.tenant, botType: 'sales', sessionId: null, email, alertTeam: false,
+      name: 'Ann', message: 'Demo please', source: 'consultancy_form'
+    });
+    const [first, second] = await Promise.all([send(), send(), send()]);
+    assert.equal(first.id, second.id, 'the losers adopt the winner\'s row');
+    assert.equal(await prisma.lead.count({ where: { tenantId: t.tenant.id, email } }), 1);
+  });
+
   test('API keys are unique by hash; an email verification row is unique by address', async () => {
     const key = await prisma.tenantApiKey.findFirst({ where: { tenantId: t.tenant.id } });
     await rejects(prisma.tenantApiKey.create({ data: { tenantId: t.tenant.id, keyHash: key.keyHash, keyPrefix: 'tk_x' } }), /P2002|Unique/);

@@ -4,6 +4,7 @@ const prisma = require('../lib/prisma');
 const { findValidApiKey, shouldTouchLastUsed, shouldTouchWidgetSeen, sanitizeWidgetUrl, originAllowed } = require('../utils/tenantApiKeys');
 const { ipBucket } = require('../services/shared/netGuard');
 const { handleChat } = require('../services/tenantChat');
+const { submitConnectForm, ConnectFormError } = require('../services/connectForm');
 const { endSession } = require('../services/chatSessions');
 const { transcribeAudio, isSttConfigured, MAX_AUDIO_BYTES } = require('../services/shared/speechToText');
 const { isS2sConfigured } = require('../services/shared/speechToSpeech');
@@ -12,6 +13,7 @@ const { detectLanguage } = require('../engine/language');
 const { createIpRateLimiter } = require('../utils/ipRateLimit');
 const { publicTheme } = require('../services/branding');
 const { getGuardrails, defaults: guardrailDefaults, blockedCountry, deviceKey, isDeviceRateLimited, DEFAULT_LIMIT_MESSAGE } = require('../services/guardrails');
+const { featureAccess } = require('../services/featureAccess');
 
 // The widget pings once per page load; this only bounds the key lookup per
 // address (the row write is throttled separately). Generous, because an office
@@ -115,6 +117,20 @@ async function limitDevice(req, res, next) {
 
 router.post('/:slug/chat', limitVisitor, limitDevice, handleChat);
 
+// The in-chat connect form: "Book consultancy" (sales) / "Raise a ticket"
+// (support). body { botType, name?, email, phone?, message, sessionId? }.
+// req.actor is unset on the public widget route → a real visitor (not sandbox),
+// so this persists (services/connectForm.js). Rate-limited per visitor like /chat.
+router.post('/:slug/form', limitVisitor, async (req, res, next) => {
+  try {
+    const out = await submitConnectForm({ tenant: req.tenant, body: req.body, sandbox: !!req.actor });
+    res.json(out);
+  } catch (err) {
+    if (err instanceof ConnectFormError) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
 // The widget's look: the design applied in the Theme Studio and the company
 // logo, fetched once when the widget starts. { theme: null } = the classic
 // look — also what any lookup failure returns, so this never breaks a widget.
@@ -122,9 +138,17 @@ router.post('/:slug/chat', limitVisitor, limitDevice, handleChat);
 router.get('/:slug/theme', async (req, res) => {
   res.set('Cache-Control', 'private, max-age=60');
   const theme = await publicTheme(req.tenant);
-  // Whether this tenant accepts visitor image uploads (dashboard → Guardrails).
-  // The widget hides its attach button when false; runTenantChat enforces it too.
-  res.json({ ...theme, imagesEnabled: req.guardrails?.imagesEnabled !== false });
+  // Which plan-gated chat features are LIVE for this tenant (subscription
+  // entitlement AND the tenant's own on/off — services/featureAccess.js). The
+  // widget shows/hides the attach, mic and voice-conversation controls on these;
+  // the routes below enforce the real rule regardless of the widget.
+  const access = featureAccess(req.tenant, req.guardrails);
+  res.json({
+    ...theme,
+    imagesEnabled: access.imageUpload, // kept as imagesEnabled for widget back-compat
+    voiceInputEnabled: access.voiceInput,
+    speechToSpeechEnabled: access.speechToSpeech
+  });
 });
 
 // ── Voice input: transcribe an audio blob to text (Groq Whisper), then let the
@@ -144,6 +168,11 @@ const isTranscribeLimited = createIpRateLimiter({
 // rate-limited caller make the server hold 20 MB per request.
 async function admitTranscription(req, res, next) {
   if (!isSttConfigured()) return res.status(503).json({ error: 'Voice input is not available right now.' });
+  // Plan gate: live only when the subscription entitles voice input AND the
+  // tenant hasn't switched it off (services/featureAccess.js).
+  if (!featureAccess(req.tenant, req.guardrails).voiceInput) {
+    return res.status(403).json({ error: 'Voice input is not enabled for this assistant.' });
+  }
   if (await isTranscribeLimited(req.tenant.id)) {
     return res.status(429).json({ error: 'Too many voice messages. Please wait a few minutes and try again.' });
   }
@@ -185,6 +214,11 @@ router.post('/:slug/transcribe', limitVisitor, admitTranscription, (req, res, ne
 // so gated on the same per-tenant transcribe limiter as /transcribe.
 async function admitVoiceChat(req, res, next) {
   if (!isS2sConfigured()) return res.status(503).json({ error: 'Voice conversations are not available right now.' });
+  // Plan gate: live only when the subscription entitles speech-to-speech AND the
+  // tenant hasn't switched it off (services/featureAccess.js).
+  if (!featureAccess(req.tenant, req.guardrails).speechToSpeech) {
+    return res.status(403).json({ error: 'Voice conversations are not enabled for this assistant.' });
+  }
   if (await isTranscribeLimited(req.tenant.id)) {
     return res.status(429).json({ error: 'Too many voice messages. Please wait a few minutes and try again.' });
   }
@@ -239,8 +273,9 @@ router.post('/:slug/ping', async (req, res) => {
   res.status(204).end();
 });
 
-// The widget reports its page closing: body { sessionId }. The conversation
-// is summarized now instead of after the idle delay (services/chatSessions.js).
+// The widget reports its page closing: body { sessionId }. The conversation is
+// marked ended — and summarized now only with SESSION_AUTO_SUMMARY=true; by
+// default summaries are written on request (services/chatSessions.js).
 // 204 either way for a well-formed id, so the endpoint can't be used to probe
 // which session ids exist.
 router.post('/:slug/session/end', async (req, res) => {

@@ -33,7 +33,8 @@ export default function UsagePanel({ ws }) {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Questions" value={daily && sum('questions')} sub={daily && `${fmt(sum('conversations'))} conversations`} />
+        <Stat label="Questions" value={daily && sum('questions')}
+          sub={daily && `${fmt(sum('conversations'))} conversations · ${fmt(sum('supportConversations'))} support · ${fmt(sum('salesConversations'))} sales`} />
         <Stat label="AI answers" value={daily && sum('aiAnswers')} sub={daily && `${fmt(sum('supportAnswers'))} support · ${fmt(sum('salesAnswers'))} sales`} />
         <Stat label="Served from cache" value={daily && (periodAnswers ? pct(sum('cacheHits') / periodAnswers) : '—')}
           sub={daily && `${fmt(sum('cacheHits'))} instant answers, no model call`} />
@@ -75,7 +76,7 @@ const BOT_ROWS = [
 function BotBreakdown({ usage }) {
   if (!usage) return <Skeleton className="h-48" />;
   const other = usage.byBot.other;
-  const rows = [...BOT_ROWS, ...(other.aiAnswers || other.questions ? [{ key: 'other', name: 'Other', note: 'Suggested-question generation, and usage from before per-bot tracking' }] : [])];
+  const rows = [...BOT_ROWS, ...(other.aiAnswers || other.questions || other.conversations ? [{ key: 'other', name: 'Other', note: 'Suggested-question generation, and conversations/usage from before per-bot tracking' }] : [])];
 
   return (
     <div className="grid gap-4 xl:grid-cols-3">
@@ -86,6 +87,7 @@ function BotBreakdown({ usage }) {
             <thead className="text-xs text-fg-3">
               <tr>
                 <th className="pb-2 font-medium">Bot</th>
+                <th className="pb-2 text-right font-medium">Conversations</th>
                 <th className="pb-2 text-right font-medium">Questions</th>
                 <th className="pb-2 text-right font-medium">AI answers</th>
                 <th className="pb-2 text-right font-medium">Cached</th>
@@ -107,6 +109,7 @@ function BotBreakdown({ usage }) {
                       </span>
                       {r.note && <p className="text-[11px] text-fg-3">{r.note}</p>}
                     </td>
+                    <td className="py-2.5 text-right text-fg-2">{fmt(b.conversations || 0)}</td>
                     <td className="py-2.5 text-right text-fg-2">{fmt(b.questions)}</td>
                     <td className="py-2.5 text-right text-fg-2">{fmt(b.aiAnswers)}</td>
                     <td className="py-2.5 text-right text-fg-2">{fmt(b.cacheHits)}{b.cacheHits ? <span className="text-fg-3"> · {pct(b.cacheHitRate)}</span> : null}</td>
@@ -119,6 +122,7 @@ function BotBreakdown({ usage }) {
               })}
               <tr className="font-medium">
                 <td className="pt-2.5 text-fg">Total</td>
+                <td className="pt-2.5 text-right text-fg">{fmt(usage.conversations)}</td>
                 <td className="pt-2.5 text-right text-fg">{fmt(usage.questions)}</td>
                 <td className="pt-2.5 text-right text-fg">{fmt(usage.calls)}</td>
                 <td className="pt-2.5 text-right text-fg">{fmt(usage.cacheHits)}</td>

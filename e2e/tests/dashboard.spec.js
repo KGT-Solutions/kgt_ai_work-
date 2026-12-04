@@ -1,15 +1,15 @@
 // @ts-check
 const { test, expect } = require('@playwright/test');
-const { waitForEmail } = require('../support/mailpit');
+const { countEmails } = require('../support/mailpit');
 const { registerCompany, uniqueEmail } = require('../support/api');
 const { signIn } = require('../support/ui');
 
 // Scenario 3 — the company admin's dashboard: sign in, configure which bots
-// are deployed (the knowledge split), test both bots side by side, and turn
-// a sales chat into a lead with an AI summary and a confirmation email.
+// are deployed (the knowledge split), test both bots side by side, and check
+// that a test chat (even one that leaves an email) creates no lead or email.
 // Plus: KGT staff sign in to the staff console and see the company.
 
-test('admin configures bots, tests them side by side and captures a lead', async ({ page }) => {
+test('admin configures bots and tests them side by side; a test chat leaves no trace', async ({ page }) => {
   const company = await registerCompany({ label: 'dash' });
   const prospect = uniqueEmail('prospect');
 
@@ -50,7 +50,7 @@ test('admin configures bots, tests them side by side and captures a lead', async
     await expect(sales.getByText(/Northwind thermostats learn your schedule/)).toBeVisible();
   });
 
-  await test.step('a sales chat becomes a lead', async () => {
+  await test.step('the sales bot asks for an email in a test chat, as it would on the website', async () => {
     await page.getByRole('radiogroup', { name: 'Send to' }).getByRole('radio', { name: 'Sales' }).click();
     const sales = page.getByLabel('Sales Bot conversation');
     await page.getByLabel('Message').fill('Can I book a demo?');
@@ -62,27 +62,15 @@ test('admin configures bots, tests them side by side and captures a lead', async
     await expect(sales.getByLabel('Thinking')).toHaveCount(0, { timeout: 30_000 });
   });
 
-  await test.step('the prospect gets a confirmation email', async () => {
-    const mail = await waitForEmail(prospect, { subject: /Thanks for reaching out/ });
-    expect(mail.subject).toContain('Northwind dash');
-  });
-
-  await test.step('the lead appears with its AI summary', async () => {
+  // A dashboard test chat leaves no trace (services/tenantChat.js, sandbox): no
+  // lead, no emails to the address typed in. Real visitor leads are covered
+  // through the widget API in leadsAndSummaries.spec.js.
+  await test.step('a test chat creates no lead and emails no one', async () => {
+    await page.waitForTimeout(3_000); // lead emails are sent in the background: give one time to (not) arrive
+    expect(await countEmails(prospect, /Thanks for reaching out/)).toBe(0);
     await page.getByRole('link', { name: /Leads & Summaries/ }).click();
-    const row = page.locator('li', { hasText: prospect });
-    await expect(async () => {
-      await page.reload();
-      await expect(row.getByText(/Wants a product demo/).first()).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 30_000 });
-    await row.getByRole('button', { name: /Details/ }).click();
-    await expect(row.getByText('AI summary')).toBeVisible();
-    await expect(row.getByText(/Schedule a demo call this week/)).toBeVisible();
-    // Summary first: the raw chat stays folded until asked for.
-    await expect(row.getByText('Can I book a demo?')).toHaveCount(0);
-    await row.getByRole('button', { name: /View full transcript/ }).click();
-    await expect(row.getByText('Can I book a demo?')).toBeVisible();
-    await row.getByRole('button', { name: 'Mark contacted' }).click();
-    await expect(row.getByRole('button', { name: 'Mark as new' })).toBeVisible();
+    await expect(page.getByText('No leads yet')).toBeVisible();
+    await expect(page.getByText(prospect)).toHaveCount(0);
   });
 });
 

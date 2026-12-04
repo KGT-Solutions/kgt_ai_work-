@@ -54,7 +54,9 @@ const READY_AT = 80; // mirrors the API's Production Ready threshold (services/b
 const BOT_NAME = { support: 'Support', sales: 'Sales' };
 
 // What the API audits and trains on, for one page.
-const toApiPage = (p) => ({ title: p.title, content: p.content, category: p.category, botScope: p.botScope || DEFAULT_BOT_SCOPE, sourceUrl: p.url || undefined });
+// sourceFile names the uploaded file a section came from, so the Documents page
+// can show where each piece of knowledge came from (website / file / written).
+const toApiPage = (p) => ({ title: p.title, content: p.content, category: p.category, botScope: p.botScope || DEFAULT_BOT_SCOPE, sourceUrl: p.url || undefined, sourceFile: p.url ? undefined : (p.sourceFile || undefined) });
 const isTrainable = (p) => !p.deleted && p.title.trim() && p.content.trim();
 
 export default function Register() {

@@ -18,6 +18,8 @@ RUN npm ci
 COPY prisma ./prisma
 COPY src ./src
 COPY public ./public
+# One-off operator scripts (backfills), run with `docker exec <api> node scripts/…`.
+COPY scripts ./scripts
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 # Strip Windows CRLF so the shebang works on Alpine
 RUN sed -i 's/\r$//' /docker-entrypoint.sh && chmod +x /docker-entrypoint.sh

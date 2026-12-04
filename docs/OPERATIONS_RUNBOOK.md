@@ -382,7 +382,34 @@ docker compose --env-file .env.docker up -d --build   # migrations apply on star
       DOCUMENTATION.md)
 - [ ] A fresh backup exists
 - [ ] Migrations reviewed for safety against populated data
+- [ ] Any one-off backfill this release needs identified (see below) and run
+      as a dry pass first
 - [ ] Startup log checked after deploy: `[startup]`, `[llm]`, `[mailer]`
+
+### One-off backfills after a release
+
+Some releases add a column that existing rows cannot fill in themselves. These
+scripts live in the API image (`apps/api/scripts/`), are **dry-run by default**,
+and are re-runnable — run the dry pass, read the counts, then re-run with
+`--apply`.
+
+| Script | When | Why it matters |
+|---|---|---|
+| `backfill-record-streams.js` | Once, after the Leads / Tickets split ships | Moves records filed before the split into the right stream: a support bot's lead becomes a contact ticket, a sales bot's ticket becomes a lead. **Until it runs, those rows are hidden** — the dashboard's read filters scope Leads to the sales bot and Tickets to the support bot, so a legacy row shows in neither panel. |
+| `backfill-embeddings.js` | After enabling hybrid search on an existing database | Embeds chunks that pre-date `OPENAI_API_KEY`, so semantic retrieval covers old documents. `npm run embeddings:backfill`. |
+
+```bash
+# Dry run first — writes nothing, prints what it would move.
+docker exec kgt-ai-hub-api node scripts/backfill-record-streams.js
+# One tenant only, to sanity-check the plan on a small company.
+docker exec kgt-ai-hub-api node scripts/backfill-record-streams.js --tenant=<slug>
+# Apply. A JSON snapshot of every source row is written first (BACKFILL_OUT_DIR,
+# default the container's temp dir) — copy it out if you want to keep it.
+docker exec kgt-ai-hub-api node scripts/backfill-record-streams.js --apply
+```
+
+Nothing is deleted or modified: the originals stay in place, and the script
+sends no email, team alert, CRM push, helpdesk ticket or webhook.
 
 ### Rollback
 

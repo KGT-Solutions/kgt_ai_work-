@@ -92,7 +92,8 @@ test('a new company signs up, trains both bots and lands on its dashboard', asyn
     before = await percentIn(supportCard.getByText(SCORE));
     expect(before).toBeLessThan(80); // not "Ready" without a refund policy
     await expect(page.getByText('Path to 100% training')).toBeVisible();
-    await expect(page.getByText(/To reach 100% on your Support Bot:.*Return & Refund Policy/)).toBeVisible();
+    // "To raise your …" on a current report; "To reach 100% on your …" on one saved before requirement items.
+    await expect(page.getByText(/To (raise|reach 100% on) your Support Bot:.*Return & Refund Policy/)).toBeVisible();
   });
 
   await test.step('inline upload of the missing document raises the Support Bot training', async () => {

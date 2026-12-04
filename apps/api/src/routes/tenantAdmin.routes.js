@@ -3,6 +3,7 @@ const prisma = require('../lib/prisma');
 const { issueApiKey } = require('../utils/tenantApiKeys');
 const workspaceRoutes = require('./tenantWorkspace.routes');
 const { usageBreakdowns } = require('../services/usageStats');
+const { conversationCounts } = require('../services/conversationStats');
 const { answerCache } = require('../engine/answerCache');
 const { parseBotPreference } = require('../services/shared/botScope');
 
@@ -19,8 +20,15 @@ function makeSlug(name) {
 
 const TENANT_FIELDS = {
   id: true, slug: true, name: true, industryLabel: true, persona: true, active: true,
-  outOfScopeMessage: true, minConfidence: true, signupEmail: true, botPreference: true, createdAt: true
+  outOfScopeMessage: true, minConfidence: true, signupEmail: true, botPreference: true, createdAt: true,
+  // Subscription feature entitlements — operator-controlled (services/featureAccess.js).
+  entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true
 };
+
+// The plan-gated features an operator can switch on/off per subscription, mapped
+// to their Tenant entitlement columns. The tenant's own on/off lives separately
+// on TenantGuardrails and only takes effect once the entitlement here is on.
+const ENTITLEMENT_FIELDS = ['entImageUpload', 'entVoiceInput', 'entSpeechToSpeech'];
 
 // Per-tenant metrics for the master overview, computed in a handful of
 // grouped queries rather than one query per tenant.
@@ -30,16 +38,19 @@ async function tenantMetrics(tenantIds) {
     prisma.tenantDocument.groupBy({ by: ['tenantId'], where, _count: { _all: true } }),
     prisma.tenantApiKey.groupBy({ by: ['tenantId'], where: { ...where, revokedAt: null }, _count: { _all: true }, _max: { lastUsedAt: true } }),
     prisma.usageLog.groupBy({ by: ['tenantId'], where, _max: { createdAt: true } }),
-    prisma.chatSession.groupBy({ by: ['tenantId'], where, _count: { _all: true } }),
+    conversationCounts(tenantIds),
     prisma.tenantUser.findMany({ where, select: { tenantId: true, email: true, name: true, lastLoginAt: true }, orderBy: { createdAt: 'asc' } }),
     usageBreakdowns(tenantIds)
   ]);
   const by = (rows) => Object.fromEntries(rows.map((r) => [r.tenantId, r]));
-  const docsBy = by(docs); const keysBy = by(keys); const lastUsageBy = by(lastUsage); const sessionsBy = by(sessions);
+  const docsBy = by(docs); const keysBy = by(keys); const lastUsageBy = by(lastUsage);
   const usersBy = users.reduce((m, u) => ({ ...m, [u.tenantId]: [...(m[u.tenantId] || []), u] }), {});
 
   return (id) => {
-    const { totals, ...byBot } = breakdownFor(id);
+    const { totals, ...usageByBot } = breakdownFor(id);
+    const convos = sessions(id);
+    // Each bot's usage plus its conversation count (services/conversationStats.js).
+    const byBot = Object.fromEntries(Object.entries(usageByBot).map(([bot, u]) => [bot, { ...u, conversations: convos[bot] || 0 }]));
     return {
       documents: docsBy[id]?._count._all || 0,
       activeKeys: keysBy[id]?._count._all || 0,
@@ -51,7 +62,7 @@ async function tenantMetrics(tenantIds) {
       tokens: totals.tokens,
       tokensPerDay: totals.tokensPerDay,
       lastActivityAt: lastUsageBy[id]?._max.createdAt || null,
-      conversations: sessionsBy[id]?._count._all || 0,
+      conversations: convos.total,
       questions: totals.questions,
       byBot, // { support, sales, other } — see services/usageStats.js
       accounts: (usersBy[id] || []).map(({ email, name, lastLoginAt }) => ({ email, name, lastLoginAt }))
@@ -122,6 +133,15 @@ router.patch('/:tenantId', async (req, res) => {
     const botPreference = parseBotPreference(req.body.botPreference, null);
     if (!botPreference.ok || !botPreference.value) return res.status(400).json({ error: botPreference.error || 'botPreference cannot be empty' });
     data.botPreference = botPreference.value;
+  }
+  // Feature entitlements (the subscription handle KGT staff control). Each is a
+  // plain boolean; turning one OFF immediately stops the feature for the tenant
+  // even if they had it switched on, because effective = entitlement AND
+  // preference (services/featureAccess.js).
+  for (const field of ENTITLEMENT_FIELDS) {
+    if (req.body?.[field] === undefined) continue;
+    if (typeof req.body[field] !== 'boolean') return res.status(400).json({ error: `${field} must be true or false` });
+    data[field] = req.body[field];
   }
 
   const updated = await prisma.tenant.update({ where: { id: tenant.id }, data, select: TENANT_FIELDS });

@@ -143,7 +143,13 @@
       s2sThinking: 'Thinking…', s2sError: 'Voice conversation failed. Please try again.', s2sReplay: 'Replay answer',
       // Footer: the AI notice is permanent and can never be hidden; the
       // "Powered by" strip is the owner's free, toggleable branding.
-      aiNotice: 'You are chatting with an AI assistant', poweredBy: 'Powered by KGT Orb'
+      aiNotice: 'You are chatting with an AI assistant', poweredBy: 'Powered by KGT Orb',
+      // In-chat connect form ("Book consultancy" / "Raise a ticket").
+      formOptional: '(optional)', formSending: 'Sending…',
+      formThanks: 'Thanks! Our team will be in touch shortly.', formRequired: 'Please fill in the required fields.',
+      formError: 'Could not submit. Please try again.',
+      // Lead-in shown above the card when the persistent button opens the form.
+      connectLead: 'Just share a few details and our team will get back to you.'
     },
     hi: {
       titleSupport: 'सहायता', titleSales: 'सेल्स से बात करें',
@@ -161,7 +167,11 @@
       micDenied: 'माइक्रोफ़ोन की अनुमति नहीं मिली।', voiceError: 'उसे समझ नहीं पाया। कृपया फिर कोशिश करें।',
       s2s: 'आवाज़ में बातचीत', s2sChoose: 'इस भाषा में बोलें:', s2sEnglish: 'English', s2sHindi: 'हिंदी',
       s2sThinking: 'सोच रहा हूँ…', s2sError: 'आवाज़ बातचीत विफल रही। कृपया फिर कोशिश करें।', s2sReplay: 'जवाब दोबारा सुनें',
-      aiNotice: 'आप एक AI असिस्टेंट से बात कर रहे हैं', poweredBy: 'KGT Orb द्वारा संचालित'
+      aiNotice: 'आप एक AI असिस्टेंट से बात कर रहे हैं', poweredBy: 'KGT Orb द्वारा संचालित',
+      formOptional: '(वैकल्पिक)', formSending: 'भेजा जा रहा है…',
+      formThanks: 'धन्यवाद! हमारी टीम जल्द ही आपसे संपर्क करेगी।', formRequired: 'कृपया आवश्यक फ़ील्ड भरें।',
+      formError: 'सबमिट नहीं हो सका। कृपया फिर कोशिश करें।',
+      connectLead: 'बस कुछ जानकारी भरिए, हमारी टीम आपसे संपर्क करेगी।'
     }
   };
   function t(key) { return (STRINGS[lang] && STRINGS[lang][key]) || STRINGS.en[key] || ''; }
@@ -266,6 +276,39 @@
     'color:var(--kgt-on-primary);border-radius:8px;padding:6px 10px;font-size:11.5px;font-weight:600;cursor:pointer;' +
     'font-family:inherit;flex-shrink:0;text-decoration:none;}' +
     '#' + ns + '-body .pcard-btn:hover{opacity:.9;}' +
+    // In-chat connect form ("Book consultancy" / "Raise a ticket"): a card under
+    // the bot reply. Its title sits in a light-bordered pill, per the design.
+    '#' + ns + '-body .kgtform-trigger{align-self:flex-start;border:1px solid #cbd5e1;background:#fff;color:#0f172a;' +
+    'border-radius:10px;padding:8px 14px;font-size:13px;font-weight:600;line-height:1.3;cursor:pointer;font-family:inherit;' +
+    'box-shadow:0 1px 2px rgba(15,23,42,.05);}' +
+    '#' + ns + '-body .kgtform-trigger:hover{border-color:var(--kgt-primary);background:#f8fafc;}' +
+    // The persistent "talk to our team" bar, always available just above the
+    // composer so a visitor can reach the connect form at any point.
+    '#' + ns + '-connect{flex-shrink:0;border:none;border-top:1px solid var(--kgt-head-border);background:var(--kgt-head-chip);' +
+    'color:var(--kgt-head-text);font-family:inherit;font-size:12.5px;font-weight:600;padding:8px 12px;cursor:pointer;text-align:center;}' +
+    '#' + ns + '-connect:hover{filter:brightness(.97);}' +
+    '#' + ns + '-connect.hide{display:none;}' +
+    '#' + ns + '-body .kgtform{align-self:flex-start;width:100%;max-width:92%;border:1px solid #e2e8f0;border-radius:12px;' +
+    'padding:12px;background:#fff;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;}' +
+    '#' + ns + '-body .kgtform-title{align-self:flex-start;border:1px solid #cbd5e1;border-radius:8px;padding:5px 12px;' +
+    'font-size:13px;font-weight:600;color:#0f172a;background:#f8fafc;}' +
+    '#' + ns + '-body .kgtform-reach{font-size:11.5px;color:#64748b;}' +
+    '#' + ns + '-body .kgtform-reach a{color:var(--kgt-primary);text-decoration:none;}' +
+    '#' + ns + '-body .kgtform-reach a:hover{text-decoration:underline;}' +
+    '#' + ns + '-body .kgtform-field{display:flex;flex-direction:column;gap:3px;}' +
+    '#' + ns + '-body .kgtform-field label{font-size:11.5px;font-weight:600;color:#334155;}' +
+    '#' + ns + '-body .kgtform-field label .opt{font-weight:400;color:#94a3b8;}' +
+    '#' + ns + '-body .kgtform-field input,#' + ns + '-body .kgtform-field textarea{border:1px solid #cbd5e1;border-radius:8px;' +
+    'padding:7px 9px;font-size:13px;font-family:inherit;outline:none;color:#0f172a;background:#fff;width:100%;box-sizing:border-box;}' +
+    '#' + ns + '-body .kgtform-field input:focus,#' + ns + '-body .kgtform-field textarea:focus{border-color:var(--kgt-primary);}' +
+    '#' + ns + '-body .kgtform-field textarea{resize:vertical;min-height:58px;}' +
+    '#' + ns + '-body .kgtform-err{font-size:11.5px;color:#b91c1c;}' +
+    '#' + ns + '-body .kgtform-submit{border:none;background:var(--kgt-primary);color:var(--kgt-on-primary);font-size:13px;' +
+    'font-weight:600;padding:9px 12px;border-radius:8px;cursor:pointer;font-family:inherit;}' +
+    '#' + ns + '-body .kgtform-submit:hover{opacity:.9;}' +
+    '#' + ns + '-body .kgtform-submit:disabled{opacity:.5;cursor:not-allowed;}' +
+    '#' + ns + '-body .kgtform-done{align-self:flex-start;max-width:92%;border:1px solid #bbf7d0;background:#f0fdf4;color:#166534;' +
+    'border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.4;}' +
     // Image upload: an attach button in the form, a preview bar, and a thumbnail
     // on the visitor's own message bubble.
     '#' + ns + '-attach{border:1px solid #cbd5e1;background:#fff;color:#64748b;border-radius:8px;cursor:pointer;' +
@@ -346,8 +389,11 @@
     '</div>' +
     '<div id="' + ns + '-body"></div>' +
     '<div id="' + ns + '-preview"></div>' +
+    // Persistent connect-form button: always-on route to "Book consultancy"
+    // (sales) / "Raise a ticket" (support), independent of what the bot offers.
+    '<button type="button" id="' + ns + '-connect"></button>' +
     '<form id="' + ns + '-form">' +
-    '<button type="button" id="' + ns + '-attach">📎</button>' +
+    '<button type="button" id="' + ns + '-attach" style="display:none">📎</button>' +
     '<button type="button" id="' + ns + '-mic" style="display:none">🎤</button>' +
     '<button type="button" id="' + ns + '-s2s" style="display:none">🗣️</button>' +
     '<input id="' + ns + '-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" />' +
@@ -386,6 +432,12 @@
     if (send) send.textContent = t('send');
     var close = panel.querySelector('#' + ns + '-close');
     if (close) close.setAttribute('aria-label', t('close'));
+    // The persistent connect button reads exactly as the form it opens —
+    // "Book consultancy" (sales) / "Raise a ticket" (support) — straight from the
+    // form spec, so the button, the form card title and the bot's own offer never
+    // drift apart. Matches the English form titles the card uses in any language.
+    var connect = panel.querySelector('#' + ns + '-connect');
+    if (connect) connect.textContent = connectFormSpec(botType).title;
     var langButtons = panel.querySelectorAll('#' + ns + '-lang button');
     for (var i = 0; i < langButtons.length; i++) {
       langButtons[i].className = langButtons[i].getAttribute('data-lang') === lang ? 'active' : '';
@@ -424,6 +476,11 @@
       // Rich product cards the API matched to this reply.
       if (m.role === 'assistant' && !m.error && m.products && m.products.length) {
         body.appendChild(buildProductCards(m.products));
+      }
+      // The in-chat connect form ("Book consultancy" / "Raise a ticket"), when
+      // the bot handed off. Once submitted, a confirmation shows in its place.
+      if (m.role === 'assistant' && !m.error && m.form) {
+        body.appendChild(buildConnectFormCard(m));
       }
     }
     // Suggested follow-ups under the latest reply only; clicking one asks it.
@@ -502,6 +559,120 @@
       wrap.appendChild(card);
     }
     return wrap;
+  }
+
+  // The in-chat connect form the bot offers on a handoff: "Book consultancy"
+  // (sales) / "Raise a ticket" (support). Built from the response's `form`
+  // directive. Submitting POSTs to /:slug/form (a Lead or a SupportTicket on the
+  // API); once done, the card is replaced by a confirmation. Built with
+  // createElement/textContent only, so nothing here can inject markup.
+  var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  function buildConnectFormCard(m) {
+    var form = m.form || {};
+    if (m.formDone) {
+      var done = document.createElement('div');
+      done.className = 'kgtform-done';
+      done.textContent = t('formThanks');
+      return done;
+    }
+    // Collapsed by default: a single light-bordered button ("Book consultancy" /
+    // "Raise a ticket"). The form opens only when the visitor taps it.
+    if (!m.formOpen) {
+      var trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'kgtform-trigger';
+      trigger.textContent = form.title || '';
+      trigger.addEventListener('click', function () { m.formOpen = true; renderMessages(); });
+      return trigger;
+    }
+    var card = document.createElement('div');
+    card.className = 'kgtform';
+
+    var title = document.createElement('div');
+    title.className = 'kgtform-title';
+    title.textContent = form.title || '';
+    card.appendChild(title);
+
+    var fields = form.fields || [];
+    var inputs = {};
+    for (var i = 0; i < fields.length; i++) {
+      var f = fields[i] || {};
+      var row = document.createElement('div');
+      row.className = 'kgtform-field';
+      var label = document.createElement('label');
+      var inputId = ns + '-ff-' + randomId();
+      label.setAttribute('for', inputId);
+      label.appendChild(document.createTextNode(f.label || f.name || ''));
+      if (!f.required) {
+        var opt = document.createElement('span');
+        opt.className = 'opt';
+        opt.textContent = ' ' + t('formOptional');
+        label.appendChild(opt);
+      }
+      row.appendChild(label);
+      var input = f.type === 'textarea' ? document.createElement('textarea') : document.createElement('input');
+      if (f.type !== 'textarea') input.type = f.type === 'email' ? 'email' : (f.type === 'tel' ? 'tel' : 'text');
+      input.id = inputId;
+      // The card is rebuilt on every render (a new reply, a bot or language
+      // switch): keep what the visitor already typed on the message.
+      if (!m.formValues) m.formValues = {};
+      if (m.formValues[f.name]) input.value = m.formValues[f.name];
+      (function (name, el) {
+        el.addEventListener('input', function () { m.formValues[name] = el.value; });
+      })(f.name, input);
+      row.appendChild(input);
+      inputs[f.name] = input;
+      card.appendChild(row);
+    }
+
+    var err = document.createElement('div');
+    err.className = 'kgtform-err';
+    err.style.display = 'none';
+    card.appendChild(err);
+
+    var submit = document.createElement('button');
+    submit.type = 'button';
+    submit.className = 'kgtform-submit';
+    submit.textContent = form.submitLabel || form.title || t('send');
+    card.appendChild(submit);
+
+    var showErr = function (msg) { err.textContent = msg; err.style.display = 'block'; };
+    var val = function (name) { return inputs[name] ? String(inputs[name].value || '').trim() : ''; };
+
+    submit.addEventListener('click', function () {
+      err.style.display = 'none';
+      var email = val('email');
+      var message = val('message');
+      // Required client-side: email (valid) and the requirement. The API
+      // re-validates everything regardless.
+      if (!email || !EMAIL_RE.test(email) || !message) return showErr(t('formRequired'));
+      submit.disabled = true;
+      submit.textContent = t('formSending');
+      fetch(apiBase + '/api/v1/tenant-chat/' + encodeURIComponent(tenantSlug) + '/form', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tenant-api-key': apiKey },
+        body: JSON.stringify({
+          botType: form.botType || botType,
+          sessionId: sessionIds[form.botType || botType] || null,
+          name: val('name'), email: email, phone: val('phone'), message: message
+        })
+      })
+        // A proxy error page or a plain-text rate-limit reply isn't JSON: show
+        // the friendly message, never a parser error.
+        .then(function (res) { return res.json().catch(function () { return null; }).then(function (data) { return { ok: res.ok, data: data }; }); })
+        .then(function (result) {
+          if (!result.ok) throw new Error(result.data && result.data.error ? result.data.error : t('formError'));
+          m.formDone = true; // swap the card for the confirmation on the next render
+          renderMessages();
+        })
+        .catch(function (e) {
+          submit.disabled = false;
+          submit.textContent = form.submitLabel || form.title || t('send');
+          showErr(e.message || t('formError'));
+        });
+    });
+
+    return card;
   }
 
   // The welcome/FAQ view's language picker: a label, the two language buttons
@@ -602,9 +773,37 @@
     tabButtons[ti].addEventListener('click', function (e) {
       botType = e.currentTarget.getAttribute('data-bot');
       renderTabs();
+      applyStaticStrings(); // the connect button's label follows the active bot
       renderMessages();
     });
   }
+
+  // The persistent connect-form button: open the form straight away. A visitor
+  // asking for the team is a hard offer, so it skips the server's pacing gate —
+  // the form submission (POST /:slug/form) still creates the Lead / SupportTicket.
+  // If an unsent form is already in this thread, reopen it instead of stacking.
+  function connectFormSpec(bt) {
+    var defs = {
+      sales: { kind: 'consultancy', title: 'Book consultancy', submitLabel: 'Book consultancy', messageLabel: 'What would you like to discuss?' },
+      support: { kind: 'ticket', title: 'Raise a ticket', submitLabel: 'Raise a ticket', messageLabel: 'What do you need help with?' }
+    };
+    var d = defs[bt] || defs.support;
+    return { kind: d.kind, botType: bt, title: d.title, submitLabel: d.submitLabel, fields: [
+      { name: 'name', label: 'Name', type: 'text', required: false },
+      { name: 'email', label: 'Email', type: 'email', required: true },
+      { name: 'phone', label: 'Phone', type: 'tel', required: false },
+      { name: 'message', label: d.messageLabel, type: 'textarea', required: true }
+    ] };
+  }
+  function openConnectForm() {
+    var msgs = byBotMessages[botType];
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].form && !msgs[i].formDone) { msgs[i].formOpen = true; renderMessages(); return; }
+    }
+    msgs.push({ role: 'assistant', text: t('connectLead'), form: connectFormSpec(botType), formOpen: true });
+    renderMessages();
+  }
+  panel.querySelector('#' + ns + '-connect').addEventListener('click', openConnectForm);
 
   var langButtons = panel.querySelectorAll('#' + ns + '-lang button');
   for (var li = 0; li < langButtons.length; li++) {
@@ -647,11 +846,13 @@
 
   // Image uploads can be turned off per tenant (dashboard → Guardrails); the
   // /theme response says so. When off, the attach button is removed and any
-  // staged image is dropped. Defaults to on, so a failed theme fetch still
-  // allows uploads (the server enforces the real rule either way).
-  var imagesEnabled = true;
+  // staged image is dropped. Hidden until /theme says it's on: a new company
+  // gets text chat only (photo/voice come with the plan), so a failed or slow
+  // theme load must not show a control the tenant may not have. The server
+  // enforces the real rule either way.
+  var imagesEnabled = false;
   function setImagesEnabled(enabled) {
-    imagesEnabled = enabled !== false;
+    imagesEnabled = enabled === true;
     if (attachBtn) attachBtn.style.display = imagesEnabled ? '' : 'none';
     if (!imagesEnabled && pendingImage) { pendingImage = null; renderPreview(); }
   }
@@ -674,7 +875,7 @@
   var recording = false; var recorder = null; var recChunks = []; var recStream = null;
   var voiceSupported = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   if (voiceSupported) {
-    micBtn.style.display = '';
+    // Shown by setVoiceInputEnabled once /theme says the plan includes it.
     micBtn.setAttribute('aria-label', t('mic'));
     micBtn.setAttribute('title', t('mic'));
     micBtn.addEventListener('click', function () { if (recording) stopRecording(); else startRecording(); });
@@ -689,7 +890,7 @@
   var s2sRecording = false, s2sBusy = false, s2sRecorder = null, s2sChunks = [], s2sStream = null;
   var s2sLang = 'en'; // the language chosen for the in-flight S2S turn (locked at record start)
   if (voiceSupported) {
-    s2sBtn.style.display = '';
+    // Shown by setSpeechToSpeechEnabled once /theme says the plan includes it.
     s2sBtn.setAttribute('aria-label', t('s2s'));
     s2sBtn.setAttribute('title', t('s2s'));
     s2sBtn.addEventListener('click', function () {
@@ -697,6 +898,25 @@
       if (recording || sending || s2sBusy) return;
       showS2sLanguageChoice();
     });
+  }
+
+  // Voice input (mic) and speech-to-speech are each plan-gated per tenant: the
+  // subscription (set by KGT) AND the tenant's own toggle. /theme sends the
+  // EFFECTIVE flag for each; the button shows only when the browser can record
+  // AND the feature is on. Both start hidden (off until /theme says on), so a
+  // failed theme load shows text chat only. The server enforces the real rule
+  // either way.
+  var voiceInputEnabled = false;
+  function setVoiceInputEnabled(enabled) {
+    voiceInputEnabled = enabled === true;
+    if (micBtn) micBtn.style.display = (voiceSupported && voiceInputEnabled) ? '' : 'none';
+    if (!voiceInputEnabled && recording) { try { stopRecording(); } catch (e) { /* not recording */ } }
+  }
+  var speechToSpeechEnabled = false;
+  function setSpeechToSpeechEnabled(enabled) {
+    speechToSpeechEnabled = enabled === true;
+    if (s2sBtn) s2sBtn.style.display = (voiceSupported && speechToSpeechEnabled) ? '' : 'none';
+    if (!speechToSpeechEnabled && s2sRecording) { try { stopS2s(); } catch (e) { /* not recording */ } }
   }
   // The language chooser lives in the preview bar: two buttons, EN / हिंदी. The
   // chosen language is set as the UI language (so the answer + voice match) and
@@ -761,7 +981,7 @@
         // The visitor's recognised words, then the grounded spoken answer — shown
         // as normal bubbles so voice turns read like the rest of the conversation.
         if (d.text) byBotMessages[sentBot].push({ role: 'user', text: d.text });
-        byBotMessages[sentBot].push({ role: 'assistant', text: d.answer, followUps: d.followUps || [], products: d.products || [] });
+        byBotMessages[sentBot].push({ role: 'assistant', text: d.answer, followUps: d.followUps || [], products: d.products || [], form: d.form || null });
         renderMessages();
         playBase64Audio(d.audio, d.audioMimeType);
       })
@@ -881,7 +1101,7 @@
         // limitMessage; render it like any reply. Only overwrite the session id
         // when one came back (the limited response echoes it, or omits it).
         if (result.data.sessionId) sessionIds[sentBot] = result.data.sessionId;
-        byBotMessages[sentBot].push({ role: 'assistant', text: result.data.answer, followUps: result.data.followUps || [], products: result.data.products || [] });
+        byBotMessages[sentBot].push({ role: 'assistant', text: result.data.answer, followUps: result.data.followUps || [], products: result.data.products || [], form: result.data.form || null });
       })
       .catch(function (err) {
         byBotMessages[sentBot].push({ role: 'assistant', text: err.message, error: true });
@@ -1033,7 +1253,10 @@
 
   function applyTheme(data) {
     applyBotName(data && data.botName); // the name applies with or without a design
-    setImagesEnabled(!data || data.imagesEnabled !== false); // independent of whether a design is applied
+    // Plan-gated controls: shown only when the server says the feature is live.
+    setImagesEnabled(!!data && data.imagesEnabled === true); // independent of whether a design is applied
+    setVoiceInputEnabled(!!data && data.voiceInputEnabled === true); // mic button
+    setSpeechToSpeechEnabled(!!data && data.speechToSpeechEnabled === true); // voice-conversation button
     applyBranding(!data || data.showBranding !== false); // the free "Powered by" strip; the AI notice is always shown
     var th = data && data.theme;
     if (!th || typeof th !== 'object') return; // no design applied: keep the classic look

@@ -3,9 +3,10 @@
 A multi-tenant SaaS platform: each customer company (a **tenant**) signs up,
 trains two chatbots on its own content, and embeds them on its website.
 
-- **Support Bot** answers strictly from the tenant's documents. A 30% confidence
-  gate hands anything it can't ground to a human (a support ticket) instead of
-  guessing.
+- **Support Bot** answers strictly from the tenant's documents. A 40% confidence
+  gate — keyword evidence blended with meaning — hands anything it can't ground
+  to a human (a support ticket) instead of guessing. Below 30% the question is
+  treated as off topic and gets a kind redirect instead.
 - **Sales Bot** is persuasive but grounded: it highlights tagged benefits,
   handles pricing, competitor and returns objections, and never invents facts.
 

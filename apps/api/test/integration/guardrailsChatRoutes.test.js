@@ -22,7 +22,9 @@ const { defaults } = require('../../src/services/guardrails');
 const router = require('../../src/routes/tenantChat.routes');
 
 const KEY = `tk_${'a'.repeat(48)}`;
-const TENANT = { id: 't1', slug: 'acme', active: true };
+// Plan entitlements on (grandfathered, migration 20261202090000): the image
+// toggle under test is the tenant's own preference (services/featureAccess.js).
+const TENANT = { id: 't1', slug: 'acme', active: true, entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true };
 let guardrails; // per-test config returned by prisma.tenantGuardrails.findUnique
 let server, base;
 

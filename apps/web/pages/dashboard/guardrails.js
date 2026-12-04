@@ -7,7 +7,7 @@ export default function GuardrailsPage() {
   return (
     <>
       <PageHeader title="Guardrails"
-        description="Protect your bots and your budget: per-visitor rate limits, spam detection, country blocking, and visitor image uploads." />
+        description="Protect your bots and your budget: the chat features your plan includes, per-visitor rate limits, spam detection, country blocking, and your voice allowance." />
       <GuardrailsSettings ws={ws} />
     </>
   );

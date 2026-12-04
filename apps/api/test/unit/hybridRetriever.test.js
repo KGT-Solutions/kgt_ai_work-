@@ -86,6 +86,23 @@ describe('hybridRetriever: retrieveHybrid', () => {
     }
   });
 
+  test('each vector match carries its cosine similarity (semanticScore) for the confidence %; others get null', async () => {
+    stubQueryVec();
+    mock.method(prisma, '$queryRaw', async () => [{ chunkKey: 'doc2#0', similarity: 0.71 }, { chunkKey: 'doc1#0', similarity: '0.42' }]);
+    const ranked = await retrieveHybrid('refund window', CHUNKS, { tenantId: 't1' });
+    const byKey = new Map(ranked.map((r) => [r.chunk.chunkKey, r.semanticScore]));
+    assert.equal(byKey.get('doc2#0'), 0.71);
+    assert.equal(byKey.get('doc1#0'), 0.42, 'a numeric string from the driver is parsed');
+    for (const r of ranked) if (!['doc2#0', 'doc1#0'].includes(r.chunk.chunkKey)) assert.equal(r.semanticScore, null);
+  });
+
+  test('a row without a similarity (older query shape) is tolerated as null', async () => {
+    stubQueryVec();
+    stubVector(['doc1#0']);
+    const ranked = await retrieveHybrid('refund window', CHUNKS, { tenantId: 't1' });
+    assert.equal(ranked.find((r) => r.chunk.chunkKey === 'doc1#0').semanticScore, null);
+  });
+
   test('embeddings unavailable ⇒ identical to retrieve()', async () => {
     mock.method(embeddings, 'embedQuery', async () => null);
     const hybrid = await retrieveHybrid('refund window', CHUNKS, { tenantId: 't1' });

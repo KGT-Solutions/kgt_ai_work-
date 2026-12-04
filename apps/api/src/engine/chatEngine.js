@@ -14,12 +14,13 @@ const { logger } = require('../lib/logger');
 const { retrieve } = require('./retriever');
 const { retrieveHybrid } = require('./hybridRetriever');
 const { translateQueryForRetrieval } = require('./queryTranslation');
-const { buildSystemPrompt, buildUserPrompt, parseCitedExcerpt, normalizeChatText } = require('./promptBuilder');
+const { buildSystemPrompt, buildUserPrompt, parseModelReply, normalizeChatText } = require('./promptBuilder');
 const { tryActions } = require('./actionRegistry');
-const { computeConfidence } = require('./confidence');
+const { computeConfidence, blendConfidence, offTopicBelow } = require('./confidence');
 const { fileSupportTicket } = require('./ticketing');
 const { logUsage, logCacheHit, isTenantOverBudget } = require('./usageTracking');
 const { answerCache } = require('./answerCache');
+const { answerSources } = require('../services/shared/docSource');
 const { composeBridgeReply } = require('./bridgeReply');
 const {
   generateAnswer,
@@ -31,7 +32,21 @@ const {
 
 // Handoff threshold for profiles that set neither handoffBelow nor minConfidence.
 const DEFAULT_HANDOFF_BELOW = 0.3;
-const RESULT_FLAGS = ['handoff', 'awaitingContact', 'contactCaptured'];
+const RESULT_FLAGS = ['handoff', 'awaitingContact'];
+
+// A message that isn't about the company: ignored fully — a kind redirect (the
+// bridge's contextual OFF_TOPIC wording when it came back that way, else the
+// profile's fixed one), no knowledge-base answer, no handoff, no ticket, no team
+// alert (offTopic), and left out of Improvements (missReason 'off_topic').
+async function offTopicResult({ profile, query, ctx, confidence, bridge }) {
+  const base = profile.formatOffTopic ? profile.formatOffTopic(ctx, confidence) : profile.formatFallback(ctx, confidence);
+  const result = { ...base, confidence };
+  if (bridge?.offTopic) result.answer = bridge.text;
+  result.offTopic = true;
+  result.missReason = 'off_topic';
+  await profile.onResult?.(result, query, ctx);
+  return result;
+}
 
 /**
  * @param {{ profile: import('./domainProfile').DomainProfile, query: string, ctx?: object }} params
@@ -45,11 +60,9 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
   if (actionResult) {
     const result = profile.formatSuccess(actionResult.answer, [], { ...ctx, actionId: actionResult.actionId });
     // Conversation-state flags an action can set (domains/handoffActions.js):
-    // handoff (a person will follow up), awaitingContact (the reply asks for
-    // an email), contactCaptured (one was just left).
+    // handoff (a person will follow up), awaitingContact (the reply offers the
+    // connect form so the visitor can leave their details).
     for (const flag of RESULT_FLAGS) if (actionResult[flag]) result[flag] = true;
-    // The email itself, alongside contactCaptured, for the caller to record as a lead.
-    if (actionResult.contactCaptured && actionResult.contactEmail) result.contactEmail = actionResult.contactEmail;
     await profile.onResult?.(result, query, ctx);
     return result;
   }
@@ -89,35 +102,68 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
     tenantId: ctx.tenantId
   });
 
-  // Normalized 0-1 confidence, independent of the raw lexical score above —
-  // only enforced as a gate for profiles that set minConfidence, so
-  // existing behavior (gate on "zero relevant chunks") is unchanged for
-  // profiles that don't opt in. Computed from the best UNWEIGHTED score:
-  // chunkWeight decides which excerpts the model sees first, but must never
-  // be able to lift a weak match over the anti-hallucination gate (or sink
-  // a strong one under it).
+  // The confidence % (engine/confidence.js): keyword evidence (the best
+  // UNWEIGHTED lexical score — chunkWeight orders excerpts but must never lift
+  // a weak match over the gate or sink a strong one) blended with meaning
+  // evidence (the closest section's cosine similarity, when hybrid search ran).
+  // With no meaning score it is the keyword score alone, exactly as before.
   const topRawScore = ranked.length ? Math.max(...ranked.map((r) => r.rawScore ?? r.score)) : 0;
-  const confidence = ranked.length ? computeConfidence(retrievalQuery, topRawScore) : 0;
-  // At or above the threshold is a pass: 0.30 exactly goes to the model.
-  const gateFailed = !ranked.length || (profile.minConfidence != null && confidence < profile.minConfidence);
+  const keywordConfidence = ranked.length ? computeConfidence(retrievalQuery, topRawScore) : 0;
+  const similarities = ranked.map((r) => r.semanticScore).filter((s) => typeof s === 'number');
+  const topSimilarity = similarities.length ? Math.max(...similarities) : null;
+  const confidence = blendConfidence({ lexical: keywordConfidence, similarity: topSimilarity });
+
+  // The bands (engine/confidence.js):
+  //   below the off-topic line (30%)  most likely not about the company. The
+  //       relevance check (the bridge reply, one model call with no excerpts)
+  //       has the last word: off-topic → ignored fully (a kind redirect, no
+  //       handoff, no ticket, not a gap); about the company, or no verdict
+  //       (model down / reply failed its checks) → a knowledge gap, handed off
+  //       like the band below, so a real question is never dropped. Only applied with a meaning score: keywords
+  //       alone can't tell relevance.
+  //   below the answer line (minConfidence, 40%)  on-topic but too weak to
+  //       answer → hand off instead of guessing (support); sales still asks the
+  //       model and hands off on a no-answer below handoffBelow.
+  //   at or above it  the model answers, if it finds the answer in the excerpts.
+  const offTopicByScore = topSimilarity != null && confidence < offTopicBelow();
+  let bridge; // the relevance check / contextual can't-answer reply, composed at most once per turn
+  if (offTopicByScore) {
+    bridge = await composeBridgeReply({ profile, query, ctx });
+    // Only a clear off-topic verdict ignores the message. No verdict (the model
+    // is down, or its reply failed bridgeReply's checks) is treated as a gap and
+    // handed off below: a real question must never be dropped silently.
+    // A profile with no relevance check at all has only the score to go by.
+    if (bridge?.offTopic || !profile.bridgeSystemPrompt) return offTopicResult({ profile, query, ctx, confidence, bridge });
+    // The relevance check says it IS about the company, or gave no verdict: a gap → the handoff below.
+  }
+
+  // At or above the threshold is a pass: exactly the threshold goes to the model.
+  const gateFailed = offTopicByScore || !ranked.length || (profile.minConfidence != null && confidence < profile.minConfidence);
   // A handoff (fallback reply + ticket) happens only below this threshold.
   const handoffBelow = profile.handoffBelow ?? profile.minConfidence ?? DEFAULT_HANDOFF_BELOW;
   const lowConfidence = confidence < handoffBelow;
 
   if (gateFailed) {
     const result = profile.formatFallback(ctx, confidence);
-    const bridge = await composeBridgeReply({ profile, query, ctx }); // contextual, or null for the fixed message
+    // Composed once per turn: below the off-topic line it already ran (and came
+    // back null or on-topic), so it isn't asked a second time.
+    if (!offTopicByScore) bridge = await composeBridgeReply({ profile, query, ctx }); // contextual, or null for the fixed message
     if (bridge) result.answer = bridge.text;
     if (bridge?.offTopic) {
       // Off-topic ("what's the capital of France?"): a kind redirect, not a
-      // knowledge gap — no handoff, no ticket, no team alert (offTopic).
+      // knowledge gap — no handoff, no ticket, no team alert (offTopic), and
+      // left out of Improvements (missReason 'off_topic').
       result.offTopic = true;
+      result.missReason = 'off_topic';
       await profile.onResult?.(result, query, ctx);
       return result;
     }
     result.handoff = true;
-    if (profile.ticketing) result.awaitingContact = true; // an email left next attaches to this ticket
+    result.missReason = 'no_answer'; // a knowledge gap: shown in Improvements
+    if (profile.ticketing) result.awaitingContact = true; // offers the connect form
     await profile.onResult?.(result, query, ctx);
+    // Files nothing for an unanswered miss (services/recordStream.js): the gap is
+    // in Improvements, and an email left next becomes the contact ticket / lead.
     if (profile.ticketing) await fileSupportTicket({ profile, query, confidence, ctx });
     return result;
   }
@@ -145,6 +191,7 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
         logger.warn(`[chatEngine] ${profile.id}: tenant ${ctx.tenantId} is over its monthly token budget — serving a handoff instead of calling the model`);
         const result = profile.formatFallback(ctx, confidence);
         result.handoff = true;
+        result.missReason = 'budget';
         if (profile.ticketing) result.awaitingContact = true;
         await profile.onResult?.(result, query, ctx);
         if (profile.ticketing) await fileSupportTicket({ profile, query, confidence, ctx, kind: 'budget' });
@@ -168,9 +215,10 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
     // in (see promptBuilder.citationInstruction) — trust that over rank[0]
     // when it's present and valid, since a near-tie in lexical scoring can
     // rank the wrong section first even though the model correctly drew from
-    // a lower-ranked one.
-    const { answerText, citedIndex } = parseCitedExcerpt(text.trim(), ranked.length);
-    const noAnswer = answerText === profile.noAnswerSentinel;
+    // a lower-ranked one. parseModelReply also finds the no-answer sentinel
+    // wherever the model put it, and the MISSING_INFO line of a partial answer
+    // (promptBuilder.gapInstruction), and strips both from what the visitor sees.
+    const { answerText, citedIndex, noAnswer, missingInfo } = parseModelReply(text, ranked.length, profile.noAnswerSentinel);
     const effectiveRanked =
       citedIndex != null ? [ranked[citedIndex], ...ranked.filter((_, i) => i !== citedIndex)] : ranked;
     // The model found no answer in the excerpts. Below the threshold that's a
@@ -187,9 +235,19 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
     if (!noAnswer) {
       result = profile.formatSuccess(normalizeChatText(answerText), effectiveRanked, ctx);
       result.answered = true; // a real knowledge-base answer, not a handoff or fallback
+      // The % behind it, stored on the ChatMessage for review (services/tenantChat.js
+      // strips it before the reply goes to the visitor).
+      result.confidence = confidence;
+      // Which documents it was drawn from (cited excerpt first), stored on the
+      // ChatMessage for the tenant's transcript; also stripped for the visitor.
+      result.sources = answerSources(ranked, citedIndex);
+      // A partial answer: what the documents didn't cover, for Improvements
+      // (services/tenantChat.js stores it; never sent to the visitor).
+      if (missingInfo) result.missingInfo = missingInfo;
     }
     else if (handoff || !profile.formatNoAnswer) result = profile.formatFallback(ctx, confidence);
     else result = profile.formatNoAnswer(ctx, confidence);
+    if (noAnswer) result.missReason = bridge?.offTopic ? 'off_topic' : 'no_answer';
     if (bridge) result.answer = bridge.text;
     if (bridge?.offTopic) result.offTopic = true;
     if (handoff) {
@@ -221,8 +279,13 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
         (err.attempts?.length ? formatAttempts(err.attempts) : `${err.name}: ${err.message}`)
       );
       const result = profile.formatDegraded(ranked, ctx);
-      // An outage, not a confidence call: the question is filed whatever the
-      // confidence, since nothing else would capture it.
+      result.missReason = 'outage';
+      // The % is stored on the ChatMessage like any other miss, so Improvements
+      // lists the outage (tenantChat.js strips it before the visitor sees it).
+      result.confidence = confidence;
+      // An outage, not a confidence call. The question is recorded on the
+      // ChatMessage (missReason 'outage') and shown in Improvements; the team is
+      // alerted on the handoff. No ticket (services/recordStream.js).
       if (profile.ticketing) result.handoff = true;
       await profile.onResult?.(result, query, ctx);
       if (profile.ticketing) await fileSupportTicket({ profile, query, confidence, ctx, kind: 'outage' });

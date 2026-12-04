@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Badge, Button, Card, CardHeader, EmptyState, Field, Select, Skeleton, Textarea } from '../ui';
+import { Badge, Button, Card, CardHeader, EmptyState, Field, Select, Skeleton, Textarea, cx } from '../ui';
 import { useToast } from '../ui/toast';
-import { IconTicket } from '../ui/icons';
+import { IconChevronDown, IconTicket } from '../ui/icons';
 import { DOC_CATEGORIES } from '../../lib/documentCategories';
+import { SummaryText, intentLine } from './ConversationParts';
 
-// Everything the bots handed to a person: questions they couldn't answer
-// from the documents (the to-do list for missing content), visitors asking
-// for a demo or a person, and emails left in the chat for a follow-up.
+// Your SUPPORT bot's follow-ups (services/recordStream.js on the API): the
+// "Raise a ticket" form, visitors asking for a person or a demo, and emails
+// left in a support chat. Sales contacts are Leads, never tickets; questions a
+// bot couldn't answer are knowledge gaps, shown in Improvements.
 const KINDS = {
-  unanswered: { label: 'Unanswered', tone: 'warning' },
-  outage: { label: 'AI unavailable', tone: 'warning' },
   human_request: { label: 'Wants a person', tone: 'green' },
   demo_request: { label: 'Demo request', tone: 'success' },
-  contact_request: { label: 'Follow-up', tone: 'green' }
+  contact_request: { label: 'Left their email', tone: 'green' },
+  support_form: { label: 'Ticket form', tone: 'green' }
 };
+const FALLBACK_KIND = { label: 'Ticket', tone: 'neutral' };
 
 // The last mile of the feedback loop: write the missing answer right here, and
 // it's published as a knowledge document (so the bots answer it next time) while
@@ -61,6 +63,7 @@ export default function TicketsList({ ws }) {
   const toast = useToast();
   const [tickets, setTickets] = useState(null);
   const [answeringId, setAnsweringId] = useState(null);
+  const [openId, setOpenId] = useState(null); // the ticket whose AI summary is expanded
   useEffect(() => { ws.listTickets().then(setTickets).catch((e) => toast.error(e.message)); }, [ws]);
 
   const answer = async (ticket, payload) => {
@@ -77,38 +80,56 @@ export default function TicketsList({ ws }) {
 
   return (
     <Card>
-      <CardHeader title="Tickets and follow-ups"
-        description="Questions the bots couldn't answer, plus visitors who asked for a demo or a person. Add the answer here and the bots will use it next time." />
+      <CardHeader title="Support tickets"
+        description="From your Support bot: visitors who raised a ticket, asked for a person or a demo, or left their email for a follow-up. Sales contacts are on the Leads page; questions the bots couldn't answer are under Documents → Improvements." />
       <div className="p-5">
         {!tickets ? <Skeleton className="h-32" /> : tickets.length === 0 ? (
-          <EmptyState icon={<IconTicket className="h-5 w-5" />} title="No tickets">Every question so far was answered from your documents.</EmptyState>
+          <EmptyState icon={<IconTicket className="h-5 w-5" />} title="No tickets">
+            When a visitor raises a ticket, asks for a person or leaves their email with your Support bot, it shows up here.
+          </EmptyState>
         ) : (
           <ul className="divide-y divide-white/[0.05]">
             {tickets.map((t) => {
-              const kind = KINDS[t.kind] || KINDS.unanswered;
+              const kind = KINDS[t.kind] || FALLBACK_KIND;
               const isOpen = t.status === 'open';
+              const expanded = openId === t.id;
               return (
                 <li key={t.id} className="py-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 space-y-1">
+                      {t.visitorName && <p className="text-[13px] font-semibold text-fg">{t.visitorName}</p>}
                       <p className="text-sm text-fg">{t.query}</p>
-                      {t.contactEmail && (
-                        <a href={`mailto:${t.contactEmail}`} className="text-xs text-brand-300 underline-offset-2 hover:underline">
-                          {t.contactEmail}
-                        </a>
-                      )}
+                      {t.summary && !expanded && <p className="text-[13px] leading-relaxed text-fg-2">{intentLine(t.summary)}</p>}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                        {t.contactEmail && (
+                          <a href={`mailto:${t.contactEmail}`} className="text-xs text-brand-300 underline-offset-2 hover:underline">
+                            {t.contactEmail}
+                          </a>
+                        )}
+                        {t.contactPhone && <span className="text-xs text-fg-3">{t.contactPhone}</span>}
+                      </div>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-fg-3">
                       <Badge tone={kind.tone}>{kind.label}</Badge>
-                      {t.botType && <span className="capitalize">{t.botType} bot</span>}
-                      {typeof t.confidence === 'number' && <span className="tabular-nums">{Math.round(t.confidence * 100)}% match</span>}
                       <Badge tone={isOpen ? 'warning' : 'neutral'}>{t.status}</Badge>
                       <span>{new Date(t.createdAt).toLocaleString()}</span>
+                      {t.summary && (
+                        <Button variant="ghost" size="sm" onClick={() => setOpenId(expanded ? null : t.id)} aria-expanded={expanded}>
+                          {expanded ? 'Hide' : 'Summary'}
+                          <IconChevronDown className={cx('h-4 w-4 transition-transform', expanded && 'rotate-180')} />
+                        </Button>
+                      )}
                       {isOpen && answeringId !== t.id && (
                         <Button variant="secondary" size="sm" onClick={() => setAnsweringId(t.id)}>Add the answer</Button>
                       )}
                     </div>
                   </div>
+                  {expanded && t.summary && (
+                    <section className="mt-3 rounded-lg border border-white/[0.06] bg-white/[0.02] p-4">
+                      <h4 className="mb-2 text-[11px] font-medium uppercase tracking-[0.1em] text-fg-3">AI summary of the conversation</h4>
+                      <SummaryText summary={t.summary} />
+                    </section>
+                  )}
                   {answeringId === t.id && (
                     <AnswerForm question={t.query} onSave={(payload) => answer(t, payload)} onCancel={() => setAnsweringId(null)} />
                   )}

@@ -56,7 +56,9 @@ const { resetStore } = require('../../src/lib/sharedStore');
 const { runTenantChat, ChatRequestError } = require('../../src/services/tenantChat');
 const { guardrailFallbackMessage, securityRefusalMessage } = require('../../src/services/shared/imageGuardrailPipeline');
 
-const TENANT = { id: 't-img', slug: 'acme', name: 'Acme', active: true };
+// Photo upload entitled (grandfathered, migration 20261202090000): these tests are
+// about the image guardrail, not the paywall (services/featureAccess.js).
+const TENANT = { id: 't-img', slug: 'acme', name: 'Acme', active: true, entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true };
 // A 1x1 PNG: a real, decodable image, so Tier 1 runs for real when sharp is present.
 const PNG_1X1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 
@@ -152,13 +154,14 @@ describe('image guardrail: a passed photo informs the answer', () => {
   });
 
   test('an email read out of a photo is never captured as a lead', async () => {
-    // A receipt or a label routinely carries an address. It was never offered
-    // as a contact detail, so it must not create a lead or be emailed.
+    // A receipt or a label routinely carries an address. Capture is form-only
+    // now: the chat never reads an email out of the message or an image, so no
+    // contactEmail is ever handed to the lead tracker.
     await run(
       { query: 'what does this say?', image: PNG_1X1 },
       vision({ relevant: true, product_name: 'Receipt', text: 'billing: someone@example.com' })
     );
-    assert.equal(capturedLeadEmail, null, 'only an address the visitor typed may become a lead');
+    assert.ok(!capturedLeadEmail, 'the chat captures no email — only the connect form does');
   });
 });
 
