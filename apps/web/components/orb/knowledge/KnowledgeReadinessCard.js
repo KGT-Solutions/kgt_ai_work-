@@ -1,4 +1,4 @@
-import { Card, CardExpandButton, Pill, Button, Select } from '..';
+import { Card, CardExpandButton, Pill, Button, Select, Segmented } from '..';
 import { OrbGauge } from '../charts';
 
 // Which bot the readiness is shown for. Support and Sales train on their own
@@ -20,13 +20,19 @@ export default function KnowledgeReadinessCard({
   const headerRight = (
     <>
       {bots.length > 0 && (
-        <Select size="sm" value={bot} onChange={(e) => onBot?.(e.target.value)} options={bots} ariaLabel="Choose bot" />
+        // Desktop: a compact dropdown. Mobile: the full-width segmented control in the body (below).
+        <span className="hidden lg:inline-flex">
+          <Select size="sm" value={bot} onChange={(e) => onBot?.(e.target.value)} options={bots} ariaLabel="Choose bot" />
+        </span>
       )}
       <CardExpandButton onClick={onExpand} label="Expand Knowledge readiness" />
     </>
   );
   return (
     <Card title="Knowledge readiness" headerRight={headerRight}>
+      {bots.length > 0 && (
+        <Segmented fullWidth className="mb-4 lg:hidden" options={bots} value={bot} onChange={onBot} ariaLabel="Choose bot" />
+      )}
       <div className="flex flex-col gap-6 sm:flex-row">
         <div className="shrink-0 sm:pt-2">
           <OrbGauge value={score} max={max} markerLabel={marker} />

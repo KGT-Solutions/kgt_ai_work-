@@ -10,19 +10,25 @@ import { clientWorkspace } from '../../../lib/api';
 // readiness card.
 const CATEGORY_OPTIONS = DOC_CATEGORIES.map((c) => ({ value: c.id, label: c.short }));
 
-export default function WriteEntryDrawer({ open, onClose }) {
+export default function WriteEntryDrawer({ open, onClose, entry }) {
   const qc = useQueryClient();
   const ws = useMemo(() => clientWorkspace(), []);
+  const editing = Boolean(entry?.id); // 2B.10 — opened from ⋯ › Edit
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  // Clean form each time the drawer opens.
+  // Prefill from the entry when editing; blank for a new entry.
   useEffect(() => {
-    if (open) { setTitle(''); setCategory(DEFAULT_CATEGORY); setText(''); setSaving(false); setError(''); }
-  }, [open]);
+    if (open) {
+      setTitle(entry?.title || '');
+      setCategory(entry?.categoryId || DEFAULT_CATEGORY);
+      setText(entry?.content || '');
+      setSaving(false); setError('');
+    }
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
     if (!title.trim()) return setError('Add a title.');
@@ -30,7 +36,8 @@ export default function WriteEntryDrawer({ open, onClose }) {
     setSaving(true);
     setError('');
     try {
-      await ws.createDocument({ title: title.trim(), content: text, category });
+      if (editing) await ws.updateDocument(entry.id, { title: title.trim(), content: text, category });
+      else await ws.createDocument({ title: title.trim(), content: text, category });
       qc.invalidateQueries({ queryKey: ['orb-documents'] });
       qc.invalidateQueries({ queryKey: ['orb-readiness'] });
       onClose?.();
@@ -46,13 +53,13 @@ export default function WriteEntryDrawer({ open, onClose }) {
       <span className="orb-small text-orb-secondary">Orb uses it from the next chat.</span>
       <div className="grid grid-cols-2 gap-2 lg:flex lg:gap-2">
         <Button size="onbBack" onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button size="onb" variant="primary" disabled={saving} className={saving ? 'opacity-45' : ''} onClick={save}>{saving ? 'Saving…' : 'Save entry'}</Button>
+        <Button size="onb" variant="primary" disabled={saving} className={saving ? 'opacity-45' : ''} onClick={save}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Save entry'}</Button>
       </div>
     </div>
   );
 
   return (
-    <Drawer open={open} onClose={onClose} title="Write an entry" description="For what your website and files don’t say." footer={footer}>
+    <Drawer open={open} onClose={onClose} title={editing ? 'Edit entry' : 'Write an entry'} description={editing ? 'Update the text or category. Orb uses it from the next chat.' : 'For what your website and files don’t say.'} footer={footer}>
       <div className="flex flex-col gap-5">
         <Field label="Title">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Sunday branch hours" />

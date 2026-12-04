@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Drawer, Field, Input, Textarea, Select, Checkbox, Button, cx } from '..';
+import { Drawer, Sheet, Field, Input, Textarea, Select, Checkbox, Button, NoticeBox, MobileIcon, cx } from '..';
 import { IconCheck, IconChevronRight } from '../icons';
 import { DOC_CATEGORIES, DEFAULT_CATEGORY } from '../../../lib/documentCategories';
 import { useAnalyzeUrl } from '../../../lib/onboarding';
@@ -20,7 +20,7 @@ const CATEGORY_OPTIONS = DOC_CATEGORIES.map((c) => ({ value: c.id, label: c.shor
 const hostOf = (url) => url.replace(/^https?:\/\//, '').replace(/\/.*$/, '') || url;
 const pathOf = (u, base) => { try { return new URL(u).pathname || '/'; } catch { return u?.startsWith('/') ? u : base; } };
 
-export default function ScanWebsiteDrawer({ open, onClose, onAdded }) {
+export default function ScanWebsiteDrawer({ open, onClose, onAdded, onUploadInstead }) {
   const qc = useQueryClient();
   const ws = useMemo(() => clientWorkspace(), []);
   const analyze = useAnalyzeUrl();
@@ -33,11 +33,12 @@ export default function ScanWebsiteDrawer({ open, onClose, onAdded }) {
   const [expanded, setExpanded] = useState(null);
   const [notice, setNotice] = useState('');
   const [adding, setAdding] = useState(false);
+  const [pickerId, setPickerId] = useState(null); // review row whose category sheet is open (mobile)
   const reveal = useRef(null);
 
   // Reset to the first screen each time the drawer opens.
   useEffect(() => {
-    if (open) { setPhase('input'); setConsent(false); setFound([]); setRead(0); setExpanded(null); setNotice(''); setAdding(false); analyze.reset(); }
+    if (open) { setPhase('input'); setConsent(false); setFound([]); setRead(0); setExpanded(null); setNotice(''); setAdding(false); setPickerId(null); analyze.reset(); }
     return () => clearInterval(reveal.current);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -133,8 +134,16 @@ export default function ScanWebsiteDrawer({ open, onClose, onAdded }) {
             <span className="mt-0.5 block orb-small text-orb-tertiary">We record who agreed and when. Not ticked by default.</span>
           </Checkbox>
         </div>
-        {analyze.isError && <p className="orb-small text-red-600">{analyze.error.message}</p>}
-        {!analyze.isError && notice && <p className="orb-small text-red-600">{notice}</p>}
+        {/* 2B.5 — only shown when a scan fails (e.g. a page that needs JavaScript). */}
+        {(analyze.isError || notice) && (
+          <NoticeBox
+            role="alert"
+            tone="needs-you"
+            title={analyze.isError ? 'Couldn’t scan that page' : 'Nothing usable found'}
+            body={analyze.isError ? analyze.error.message : notice}
+            action={onUploadInstead && <Button variant="secondary" onClick={onUploadInstead}>Upload files instead</Button>}
+          />
+        )}
       </div>
     );
   } else if (phase === 'scanning') {
@@ -185,7 +194,7 @@ export default function ScanWebsiteDrawer({ open, onClose, onAdded }) {
     );
     body = (
       <div className="flex flex-col">
-        {notice && <p className="mb-2 orb-small text-red-600">{notice}</p>}
+        {notice && <NoticeBox role="alert" tone="needs-you" title="Couldn’t add those pages" body={notice} className="mb-3" />}
         {found.map((p) => {
           const isOpen = expanded === p.id;
           return (
@@ -196,7 +205,14 @@ export default function ScanWebsiteDrawer({ open, onClose, onAdded }) {
                   <p className={cx('truncate orb-body-strong', p.included ? 'text-orb-ink' : 'text-orb-tertiary')}>{p.title}</p>
                   <p className="truncate orb-small text-orb-tertiary">{p.path} · {p.chars.toLocaleString()} characters</p>
                 </div>
-                <Select value={p.category} onChange={(e) => setCategory(p.id, e.target.value)} options={CATEGORY_OPTIONS} ariaLabel={`Category for ${p.title}`} className={cx('shrink-0', !p.included && 'opacity-50')} />
+                {/* Desktop: native select. Mobile: a chip that opens the picker sheet. */}
+                <span className="hidden lg:inline-flex">
+                  <Select value={p.category} onChange={(e) => setCategory(p.id, e.target.value)} options={CATEGORY_OPTIONS} ariaLabel={`Category for ${p.title}`} className={cx('shrink-0', !p.included && 'opacity-50')} />
+                </span>
+                <button type="button" onClick={() => setPickerId(p.id)} className={cx('inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-orb-stroke px-2.5 orb-small-medium text-orb-ink lg:hidden', !p.included && 'opacity-50')}>
+                  {CATEGORY_OPTIONS.find((o) => o.value === p.category)?.label || 'Category'}
+                  <MobileIcon name="chevron-down" size={16} className="text-orb-secondary" />
+                </button>
                 <button type="button" onClick={() => setExpanded(isOpen ? null : p.id)} className="flex shrink-0 items-center gap-0.5 orb-small-medium text-orb-ink focus:outline-none">
                   {isOpen ? 'Close' : 'Edit'}
                   <span className={cx('inline-flex transition-transform', isOpen ? '-rotate-90' : 'rotate-90')}><IconChevronRight size={14} /></span>
@@ -210,9 +226,30 @@ export default function ScanWebsiteDrawer({ open, onClose, onAdded }) {
     );
   }
 
+  const picker = found.find((p) => p.id === pickerId);
   return (
-    <Drawer open={open} onClose={onClose} title={title} description={description} footer={footer} width={phase === 'review' ? 620 : 520}>
-      {body}
-    </Drawer>
+    <>
+      <Drawer open={open} onClose={onClose} title={title} description={description} footer={footer} width={phase === 'review' ? 620 : 520}>
+        {body}
+      </Drawer>
+
+      {/* 2B.3 — category picker sheet (mobile) */}
+      <Sheet open={pickerId != null} onClose={() => setPickerId(null)} title="Category">
+        <ul className="-mt-1 divide-y divide-orb-hairline">
+          {CATEGORY_OPTIONS.map((o) => (
+            <li key={o.value}>
+              <button
+                type="button"
+                onClick={() => { setCategory(pickerId, o.value); setPickerId(null); }}
+                className="flex h-12 w-full items-center justify-between gap-3 text-left focus:outline-none"
+              >
+                <span className="orb-body-strong text-orb-ink">{o.label}</span>
+                {picker?.category === o.value && <span className="text-orb-ink"><MobileIcon name="check" size={18} /></span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
+    </>
   );
 }

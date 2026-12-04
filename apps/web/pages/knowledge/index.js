@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import Head from 'next/head';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import {
   KnowledgeReadinessCard, AddKnowledgeCard, KnowledgeTable, KnowledgeRowMenu,
@@ -29,6 +29,7 @@ const toRow = (d) => ({
   id: d.id,
   title: d.title,
   sub: d.sourceUrl || 'Written entry',
+  categoryId: d.category, // raw enum, for the edit form
   category: { label: categoryLabel(d.category), tone: CAT_TONE[d.category] || 'neutral' },
   // "Used by" = bot scope; shown only when it's not the default AUTO (like the legacy list).
   usedBy: d.botScope && d.botScope !== 'AUTO' ? `${botScopeLabel(d.botScope)} bot${d.botScope === 'BOTH' ? 's' : ''}` : null,
@@ -65,13 +66,15 @@ const DATA = {
 export default function KnowledgePage() {
   const [drawer, setDrawer] = useState(null); // 'scan' | 'upload' | 'write' | null
   const [menuEntry, setMenuEntry] = useState(null); // row ⋯ menu (mobile)
-  const [toast, setToast] = useState(null); // "N added to Knowledge" (2B.4)
+  const [editEntry, setEditEntry] = useState(null); // entry being edited in the Write drawer
+  const [toast, setToast] = useState(null); // { message, actionLabel?, onAction? }
   const [tab, setTab] = useState('all');
   const [search, setSearch] = useState('');
   const [readinessBot, setReadinessBot] = useState('support'); // readiness card bot switcher
-  const close = () => setDrawer(null);
+  const close = () => { setDrawer(null); setEditEntry(null); };
 
   // Real documents for the table.
+  const qc = useQueryClient();
   const ws = useMemo(() => clientWorkspace(), []);
   const { data: docs = [], isLoading, error } = useQuery({ queryKey: ['orb-documents'], queryFn: () => ws.listDocuments() });
 
@@ -115,6 +118,24 @@ export default function KnowledgePage() {
   const totalChars = docs.reduce((s, d) => s + (d.content?.length || 0), 0);
   const tableSubtitle = `${rows.length} entries · ${totalChars.toLocaleString()} characters`;
 
+  // Both bots' scores for the readiness segmented switcher (2D).
+  const botScore = (b) => report?.bots?.[b]?.score;
+  const botOptions = [
+    { value: 'support', label: botScore('support') != null ? `Support ${botScore('support')}` : 'Support' },
+    { value: 'sales', label: botScore('sales') != null ? `Sales ${botScore('sales')}` : 'Sales' }
+  ];
+
+  const deleteEntry = async (entry) => {
+    try {
+      await ws.deleteDocument(entry.id);
+      qc.invalidateQueries({ queryKey: ['orb-documents'] });
+      qc.invalidateQueries({ queryKey: ['orb-readiness'] });
+      setToast({ message: `Deleted “${entry.title}”` });
+    } catch (err) {
+      setToast({ message: err.message || 'Could not delete that entry.' });
+    }
+  };
+
   return (
     <>
       <Head><title>Knowledge · Orb</title></Head>
@@ -134,6 +155,7 @@ export default function KnowledgePage() {
               gaps={gapList}
               bot={readinessBot}
               onBot={setReadinessBot}
+              bots={botOptions}
               onFix={() => setDrawer('write')}
             />
             <AddKnowledgeCard note={DATA.addNote} onPick={setDrawer} />
@@ -155,19 +177,19 @@ export default function KnowledgePage() {
       </div>
 
       {/* Add-knowledge drawers (full-screen pages on mobile) */}
-      <ScanWebsiteDrawer open={drawer === 'scan'} onClose={close} onAdded={(n) => setToast({ message: `${n} page${n === 1 ? '' : 's'} added to Knowledge` })} />
+      <ScanWebsiteDrawer open={drawer === 'scan'} onClose={close} onUploadInstead={() => setDrawer('upload')} onAdded={(n) => setToast({ message: `${n} page${n === 1 ? '' : 's'} added to Knowledge`, actionLabel: 'Undo', onAction: () => { /* TODO: undo last add */ } })} />
       <UploadFilesDrawer open={drawer === 'upload'} onClose={close} />
-      <WriteEntryDrawer open={drawer === 'write'} onClose={close} />
+      <WriteEntryDrawer open={drawer === 'write'} onClose={close} entry={editEntry} />
 
-      {/* 2B.4 — "N pages added to Knowledge" toast (Undo not wired yet) */}
-      <Toast open={!!toast} message={toast?.message} actionLabel="Undo" onAction={() => { /* TODO: undo last add */ }} onClose={() => setToast(null)} />
+      {/* 2B.4 — toast (generic: message + optional action) */}
+      <Toast open={!!toast} message={toast?.message} actionLabel={toast?.actionLabel} onAction={toast?.onAction} onClose={() => setToast(null)} />
 
-      {/* Row ⋯ menu + confirm delete (mobile). Delete is not yet wired to the API. */}
+      {/* Row ⋯ menu → Edit (prefills Write) / confirm delete (wired to the API) */}
       <KnowledgeRowMenu
         entry={menuEntry}
         onClose={() => setMenuEntry(null)}
-        onEdit={() => { setMenuEntry(null); setDrawer('write'); }}
-        onDelete={() => { /* TODO: ws.deleteDocument + invalidate ['orb-documents'] */ }}
+        onEdit={(entry) => { setMenuEntry(null); setEditEntry(entry); setDrawer('write'); }}
+        onDelete={deleteEntry}
       />
     </>
   );
