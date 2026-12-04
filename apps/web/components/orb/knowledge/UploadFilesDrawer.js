@@ -72,10 +72,10 @@ export default function UploadFilesDrawer({ open, onClose }) {
   };
 
   const footer = (
-    <div className="flex items-center justify-end gap-2">
-      <Button onClick={onClose} disabled={busy}>{anyDone && !addable.length ? 'Done' : 'Cancel'}</Button>
+    <div className={addable.length > 0 ? 'grid grid-cols-2 gap-2 lg:flex lg:items-center lg:justify-end lg:gap-2' : 'flex lg:justify-end'}>
+      <Button size={addable.length > 0 ? 'onbBack' : 'onb'} onClick={onClose} disabled={busy}>{anyDone && !addable.length ? 'Done' : 'Cancel'}</Button>
       {addable.length > 0 && (
-        <Button variant="primary" disabled={busy} className={busy ? 'opacity-45' : ''} onClick={upload}>
+        <Button size="onb" variant="primary" disabled={busy} className={busy ? 'opacity-45' : ''} onClick={upload}>
           {busy ? 'Uploading…' : `Add ${addable.length} file${addable.length === 1 ? '' : 's'}`}
         </Button>
       )}
@@ -96,7 +96,10 @@ export default function UploadFilesDrawer({ open, onClose }) {
           className={cx('flex flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink',
             drag ? 'border-orb-ink bg-orb-subtle' : 'border-orb-stroke bg-orb-subtle hover:border-orb-ink')}>
           <span className="text-orb-secondary"><IconUpload size={22} /></span>
-          <span className="mt-2 orb-body-strong text-orb-ink">Drop files here, or browse</span>
+          <span className="mt-2 orb-body-strong text-orb-ink">
+            <span className="sm:hidden">Browse files</span>
+            <span className="hidden sm:inline">Drop files here, or browse</span>
+          </span>
           <span className="mt-0.5 orb-small text-orb-secondary">PDF, Word, TXT or MD up to 10 MB each. ZIP up to 25 MB.</span>
         </button>
 

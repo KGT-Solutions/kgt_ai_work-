@@ -42,11 +42,11 @@ export default function WriteEntryDrawer({ open, onClose }) {
   };
 
   const footer = (
-    <div className="flex items-center justify-between gap-3">
+    <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
       <span className="orb-small text-orb-secondary">Orb uses it from the next chat.</span>
-      <div className="flex gap-2">
-        <Button onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button variant="primary" disabled={saving} className={saving ? 'opacity-45' : ''} onClick={save}>{saving ? 'Saving…' : 'Save entry'}</Button>
+      <div className="grid grid-cols-2 gap-2 lg:flex lg:gap-2">
+        <Button size="onbBack" onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button size="onb" variant="primary" disabled={saving} className={saving ? 'opacity-45' : ''} onClick={save}>{saving ? 'Saving…' : 'Save entry'}</Button>
       </div>
     </div>
   );
