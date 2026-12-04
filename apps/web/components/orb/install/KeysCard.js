@@ -64,8 +64,58 @@ export default function KeysCard({ onMakeKey }) {
     >
       {note && <p className="mt-4 rounded-lg bg-orb-yellow px-3 py-2 orb-small text-orb-ink">{note}</p>}
 
-      {/* Keys table */}
-      <div className="mt-4 overflow-x-auto">
+      {/* Mobile — stacked key blocks */}
+      <ul className="mt-4 divide-y divide-orb-hairline lg:hidden">
+        {isLoading ? (
+          <li className="py-6 orb-small text-orb-secondary">Loading keys…</li>
+        ) : error ? (
+          <li className="py-6 orb-small text-orb-ink">{error.message}</li>
+        ) : keys.length === 0 ? (
+          <li className="py-6 orb-small text-orb-secondary">No keys yet — issue one to embed Orb.</li>
+        ) : keys.map((k) => (
+          <li key={k.id} className="py-3">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-orb-secondary">
+                  <IconKey size={16} />
+                  <span className="truncate orb-body-strong text-orb-ink">{k.label}</span>
+                </div>
+                <p className="mt-0.5 orb-code text-orb-secondary">{k.keyPrefix}••••••••</p>
+                <p className="orb-small text-orb-secondary">Made {fmtDate(k.createdAt)} · {k.lastUsedAt ? `Last used ${fmtDate(k.lastUsedAt)}` : 'Never used'}</p>
+                <p className="orb-small text-orb-secondary">
+                  {k.allowedOrigins?.length ? (k.allowedOrigins.length === 1 ? hostOf(k.allowedOrigins[0]) : `${k.allowedOrigins.length} websites`) : 'Any website'}
+                  {!k.revokedAt && editingId !== k.id && <button type="button" onClick={() => startEditing(k)} className="ml-2 orb-small-medium text-orb-ink hover:underline focus:outline-none">Edit</button>}
+                </p>
+              </div>
+              <Pill tone={k.revokedAt ? 'neutral' : 'tint'}>{k.revokedAt ? 'Revoked' : 'Active'}</Pill>
+            </div>
+            {!k.revokedAt && (
+              confirmId === k.id ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {live.length === 1 && <span className="orb-small text-orb-ink">Last key</span>}
+                  <Button variant="primary" disabled={busyId === k.id} onClick={() => revoke(k, live.length === 1)}>Revoke</Button>
+                  <Button onClick={() => setConfirmId(null)}>Cancel</Button>
+                </div>
+              ) : editingId !== k.id && (
+                <div className="mt-2"><Button onClick={() => setConfirmId(k.id)}>Revoke</Button></div>
+              )
+            )}
+            {editingId === k.id && (
+              <div className="mt-3 rounded-xl border border-orb-hairline bg-orb-subtle p-3">
+                <label htmlFor={`m-origins-${k.id}`} className="orb-small text-orb-secondary">Websites allowed to use this key — one per line. Leave empty to allow any website.</label>
+                <Textarea id={`m-origins-${k.id}`} rows={3} value={originsDraft} onChange={(e) => setOriginsDraft(e.target.value)} placeholder="https://www.acme.com" className="mt-2 orb-code" />
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <Button onClick={() => setEditingId(null)}>Cancel</Button>
+                  <Button variant="primary" disabled={busyId === k.id} onClick={() => saveOrigins(k)}>{busyId === k.id ? 'Saving…' : 'Save'}</Button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {/* Desktop — keys table */}
+      <div className="mt-4 hidden overflow-x-auto lg:block">
         <div className="min-w-[760px] overflow-hidden rounded-xl border border-orb-hairline">
           <div className={`${COLS} bg-orb-subtle px-4 py-2.5`}>
             {['Label', 'Key', 'Websites', 'Made', 'Last used', ''].map((h, i) => <span key={i} className="orb-heading text-orb-secondary">{h}</span>)}

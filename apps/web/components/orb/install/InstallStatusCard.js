@@ -9,11 +9,12 @@ export default function InstallStatusCard({ statusLabel = 'Live', note, steps = 
       title={<span className="inline-flex items-center gap-2">Install status <Pill tone="tint">{statusLabel}</Pill></span>}
       subtitle={note}
       headerRight={
-        <span className="flex items-center gap-1.5 orb-small text-orb-secondary">
+        <span className="hidden items-center gap-1.5 orb-small text-orb-secondary lg:flex">
           <IconRefresh size={14} /> Updates while this page is open
         </span>
       }
     >
+      <p className="mb-4 flex items-center gap-1.5 orb-small text-orb-secondary lg:hidden"><IconRefresh size={14} /> Updates while this page is open</p>
       <div className="grid grid-cols-1 border-t border-orb-hairline pt-5 sm:grid-cols-3 sm:divide-x sm:divide-orb-hairline">
         {steps.map((s, i) => (
           <div key={s.title} className={cx('flex items-center gap-3 py-2 sm:py-0', i > 0 && 'sm:pl-6', i < steps.length - 1 && 'sm:pr-6')}>

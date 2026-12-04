@@ -19,9 +19,11 @@ export default function SnippetsCard({ snippets = [], footerNote }) {
                   <p className="orb-body-strong text-orb-ink">{s.title}</p>
                   <p className="orb-small text-orb-secondary">{s.sub}</p>
                 </div>
-                <Button onClick={s.onMakeKey}>Make a key and fill it in</Button>
+                {/* Desktop: key button in the row. Mobile: full width below the code. */}
+                <Button onClick={s.onMakeKey} className="hidden lg:inline-flex">Make a key and fill it in</Button>
               </div>
               <CodeBlock code={s.code} />
+              <Button onClick={s.onMakeKey} size="onb" className="mt-3 lg:hidden">Make a key and fill it in</Button>
             </div>
           );
         })}

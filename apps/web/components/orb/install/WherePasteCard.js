@@ -13,8 +13,8 @@ export default function WherePasteCard({ sections = [], onEmailSupport }) {
           </div>
         ))}
       </div>
-      <div className="mt-5">
-        <Button onClick={onEmailSupport}>Email KGT support</Button>
+      <div className="mt-5 flex">
+        <Button onClick={onEmailSupport} size="onbBack">Email KGT support</Button>
       </div>
     </Card>
   );

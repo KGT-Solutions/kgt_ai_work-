@@ -40,7 +40,7 @@ export default function InstallPage() {
   return (
     <>
       <Head><title>Install · Orb</title></Head>
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 lg:gap-7">
           <div>
             <h1 className="orb-page-title text-orb-ink">Install</h1>
             <p className="mt-1 orb-body text-orb-secondary">Put Orb on your website: one line of code, pasted once on every page.</p>
@@ -48,7 +48,7 @@ export default function InstallPage() {
 
           <InstallStatusCard {...DATA.status} />
 
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[630fr_480fr]">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[630fr_480fr] lg:gap-7">
             <SnippetsCard snippets={snippets} footerNote={DATA.snippetsFooter} />
             <WherePasteCard sections={DATA.wherePaste} />
           </div>
