@@ -147,7 +147,9 @@
       // In-chat connect form ("Book consultancy" / "Raise a ticket").
       formOptional: '(optional)', formSending: 'Sending…',
       formThanks: 'Thanks! Our team will be in touch shortly.', formRequired: 'Please fill in the required fields.',
-      formError: 'Could not submit. Please try again.'
+      formError: 'Could not submit. Please try again.',
+      // Lead-in shown above the card when the persistent button opens the form.
+      connectLead: 'Just share a few details and our team will get back to you.'
     },
     hi: {
       titleSupport: 'सहायता', titleSales: 'सेल्स से बात करें',
@@ -168,7 +170,8 @@
       aiNotice: 'आप एक AI असिस्टेंट से बात कर रहे हैं', poweredBy: 'KGT Orb द्वारा संचालित',
       formOptional: '(वैकल्पिक)', formSending: 'भेजा जा रहा है…',
       formThanks: 'धन्यवाद! हमारी टीम जल्द ही आपसे संपर्क करेगी।', formRequired: 'कृपया आवश्यक फ़ील्ड भरें।',
-      formError: 'सबमिट नहीं हो सका। कृपया फिर कोशिश करें।'
+      formError: 'सबमिट नहीं हो सका। कृपया फिर कोशिश करें।',
+      connectLead: 'बस कुछ जानकारी भरिए, हमारी टीम आपसे संपर्क करेगी।'
     }
   };
   function t(key) { return (STRINGS[lang] && STRINGS[lang][key]) || STRINGS.en[key] || ''; }
@@ -279,6 +282,12 @@
     'border-radius:10px;padding:8px 14px;font-size:13px;font-weight:600;line-height:1.3;cursor:pointer;font-family:inherit;' +
     'box-shadow:0 1px 2px rgba(15,23,42,.05);}' +
     '#' + ns + '-body .kgtform-trigger:hover{border-color:var(--kgt-primary);background:#f8fafc;}' +
+    // The persistent "talk to our team" bar, always available just above the
+    // composer so a visitor can reach the connect form at any point.
+    '#' + ns + '-connect{flex-shrink:0;border:none;border-top:1px solid var(--kgt-head-border);background:var(--kgt-head-chip);' +
+    'color:var(--kgt-head-text);font-family:inherit;font-size:12.5px;font-weight:600;padding:8px 12px;cursor:pointer;text-align:center;}' +
+    '#' + ns + '-connect:hover{filter:brightness(.97);}' +
+    '#' + ns + '-connect.hide{display:none;}' +
     '#' + ns + '-body .kgtform{align-self:flex-start;width:100%;max-width:92%;border:1px solid #e2e8f0;border-radius:12px;' +
     'padding:12px;background:#fff;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;}' +
     '#' + ns + '-body .kgtform-title{align-self:flex-start;border:1px solid #cbd5e1;border-radius:8px;padding:5px 12px;' +
@@ -380,6 +389,9 @@
     '</div>' +
     '<div id="' + ns + '-body"></div>' +
     '<div id="' + ns + '-preview"></div>' +
+    // Persistent connect-form button: always-on route to "Book consultancy"
+    // (sales) / "Raise a ticket" (support), independent of what the bot offers.
+    '<button type="button" id="' + ns + '-connect"></button>' +
     '<form id="' + ns + '-form">' +
     '<button type="button" id="' + ns + '-attach" style="display:none">📎</button>' +
     '<button type="button" id="' + ns + '-mic" style="display:none">🎤</button>' +
@@ -420,6 +432,12 @@
     if (send) send.textContent = t('send');
     var close = panel.querySelector('#' + ns + '-close');
     if (close) close.setAttribute('aria-label', t('close'));
+    // The persistent connect button reads exactly as the form it opens —
+    // "Book consultancy" (sales) / "Raise a ticket" (support) — straight from the
+    // form spec, so the button, the form card title and the bot's own offer never
+    // drift apart. Matches the English form titles the card uses in any language.
+    var connect = panel.querySelector('#' + ns + '-connect');
+    if (connect) connect.textContent = connectFormSpec(botType).title;
     var langButtons = panel.querySelectorAll('#' + ns + '-lang button');
     for (var i = 0; i < langButtons.length; i++) {
       langButtons[i].className = langButtons[i].getAttribute('data-lang') === lang ? 'active' : '';
@@ -755,9 +773,37 @@
     tabButtons[ti].addEventListener('click', function (e) {
       botType = e.currentTarget.getAttribute('data-bot');
       renderTabs();
+      applyStaticStrings(); // the connect button's label follows the active bot
       renderMessages();
     });
   }
+
+  // The persistent connect-form button: open the form straight away. A visitor
+  // asking for the team is a hard offer, so it skips the server's pacing gate —
+  // the form submission (POST /:slug/form) still creates the Lead / SupportTicket.
+  // If an unsent form is already in this thread, reopen it instead of stacking.
+  function connectFormSpec(bt) {
+    var defs = {
+      sales: { kind: 'consultancy', title: 'Book consultancy', submitLabel: 'Book consultancy', messageLabel: 'What would you like to discuss?' },
+      support: { kind: 'ticket', title: 'Raise a ticket', submitLabel: 'Raise a ticket', messageLabel: 'What do you need help with?' }
+    };
+    var d = defs[bt] || defs.support;
+    return { kind: d.kind, botType: bt, title: d.title, submitLabel: d.submitLabel, fields: [
+      { name: 'name', label: 'Name', type: 'text', required: false },
+      { name: 'email', label: 'Email', type: 'email', required: true },
+      { name: 'phone', label: 'Phone', type: 'tel', required: false },
+      { name: 'message', label: d.messageLabel, type: 'textarea', required: true }
+    ] };
+  }
+  function openConnectForm() {
+    var msgs = byBotMessages[botType];
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].form && !msgs[i].formDone) { msgs[i].formOpen = true; renderMessages(); return; }
+    }
+    msgs.push({ role: 'assistant', text: t('connectLead'), form: connectFormSpec(botType), formOpen: true });
+    renderMessages();
+  }
+  panel.querySelector('#' + ns + '-connect').addEventListener('click', openConnectForm);
 
   var langButtons = panel.querySelectorAll('#' + ns + '-lang button');
   for (var li = 0; li < langButtons.length; li++) {

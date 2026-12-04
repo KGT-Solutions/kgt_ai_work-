@@ -10,11 +10,10 @@ const { emailTypeEnabled } = require('./emailConnection');
 const { canCreateLead, streamFor } = require('./recordStream');
 const { fileSupportTicket, attachContact } = require('../engine/ticketing');
 
-// Leads: a visitor who left an email in a SALES bot conversation
-// (domains/handoffActions.js sets contactCaptured; services/tenantChat.js
-// calls trackLeadActivity after every turn). Only the sales bot makes Leads
-// (services/recordStream.js): an email left with the SUPPORT bot goes to its
-// ticket instead (ensureSupportContact below), so the two never mix. On capture:
+// Leads: a visitor who submitted the "Book consultancy" connect form on a SALES
+// bot (services/connectForm.js calls captureLead). Only the sales bot makes
+// Leads (services/recordStream.js): the SUPPORT connect form files a ticket
+// instead (engine/ticketing.js), so the two never mix. On capture:
 //   1. a Lead row is saved for this conversation, bot and email;
 //   2. the visitor gets a confirmation email (sales or support wording) that
 //      recaps the answers the bot gave them in the chat;

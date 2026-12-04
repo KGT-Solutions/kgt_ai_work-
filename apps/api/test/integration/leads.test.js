@@ -31,6 +31,7 @@ const {
   captureLead, summarizeLead, confirmationEmail, buildSummaryPrompt, cleanSummary, confirmationCooldownMs
 } = require('../../src/services/leads');
 const { runTenantChat } = require('../../src/services/tenantChat');
+const { submitConnectForm } = require('../../src/services/connectForm');
 const { resetAlertThrottle } = require('../../src/services/teamAlerts');
 const { invalidateTenantKnowledge } = require('../../src/domains/tenantProfile');
 
@@ -494,24 +495,6 @@ describe('summary prompt', () => {
 });
 
 describe('through runTenantChat', () => {
-  test('an email left after a follow-up offer becomes a lead, and is never echoed to the client', async () => {
-    sessions.push({ id: 's1', tenantId: TENANT.id });
-    messages.push(
-      { sessionId: 's1', role: 'user', content: 'Can I book a demo?', botType: 'sales', createdAt: new Date(1) },
-      { sessionId: 's1', role: 'assistant', content: "Share your email here and we'll reach out.", botType: 'sales', createdAt: new Date(2) }
-    );
-    const reply = await runTenantChat({ tenant: TENANT, body: { query: 'sure, ana@x.com', botType: 'sales', sessionId: 's1' } });
-    await waitForBackground();
-
-    assert.equal(reply.contactCaptured, true);
-    assert.equal('contactEmail' in reply, false);
-    assert.equal(leads.length, 1);
-    assert.deepEqual({ email: leads[0].email, botType: leads[0].botType, sessionId: leads[0].sessionId }, { email: 'ana@x.com', botType: 'sales', sessionId: 's1' });
-    assert.equal(sendMailMock.mock.callCount(), 1);
-    // The summary ran after this turn was stored, so it includes the email message.
-    assert.equal(leads[0].fullTranscript.at(-2).content, 'sure, ana@x.com');
-  });
-
   test('a handoff from a website visitor alerts the team once per conversation; the bookkeeping is updated', async () => {
     const tenant = { ...TENANT, teamEmail: 'team@acme.test' };
     await runTenantChat({ tenant, body: { query: 'Can I talk to a real person?', botType: 'support' } });
@@ -534,107 +517,7 @@ describe('through runTenantChat', () => {
     assert.equal(sendMailMock.mock.callCount(), 0);
   });
 
-  // The stream rule (services/recordStream.js): the same visitor behaviour lands
-  // in each bot's own stream — a Lead for sales, a ticket for support — never both.
-  const leaveEmail = async (botType, email) => {
-    const sessionId = `s-${botType}`;
-    sessions.push({ id: sessionId, tenantId: TENANT.id });
-    messages.push(
-      { sessionId, role: 'user', content: 'Do you manage gated communities?', botType, createdAt: new Date(1) },
-      { sessionId, role: 'assistant', content: 'Yes, we manage over 40 gated communities in Pune.', botType, answered: true, createdAt: new Date(2) }
-    );
-    // The wording a real visitor used, which used to be acknowledged without a lead.
-    const reply = await runTenantChat({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, body: { query: `it is my email- ${email.toUpperCase()}`, botType, sessionId } });
-    await waitForBackground();
-    return { reply, sessionId, mails: sendMailMock.mock.calls.map((c) => c.arguments[0]) };
-  };
-
-  test('sales bot: an email left in the visitor\'s own words becomes a Lead (no ticket); the visitor and the team are both emailed', async () => {
-    const email = 'ana@x.com';
-    const { reply, sessionId, mails } = await leaveEmail('sales', email);
-    assert.equal(reply.contactCaptured, true);
-    const lead = leads.find((l) => l.sessionId === sessionId);
-    assert.deepEqual({ email: lead?.email, botType: lead?.botType }, { email, botType: 'sales' });
-    assert.equal(tickets.length, 0, 'the sales bot files no ticket');
-    assert.ok(mails.find((m) => m.to === email), 'the visitor got a confirmation');
-    assert.ok(lead.confirmationSentAt, 'the confirmation is recorded on the lead');
-    const alert = mails.find((m) => m.label?.startsWith('lead alert'));
-    assert.ok(alert, 'the team got a lead alert');
-    assert.deepEqual(alert.to, ['team@acme.test']);
-    assert.equal(alert.replyTo, email);
-    assert.match(alert.text, /it is my email- ANA@X\.COM/, 'the alert quotes the chat');
-  });
-
-  test('support bot: an email left in the visitor\'s own words becomes a ticket (no Lead); the visitor and the team are both emailed, once', async () => {
-    const email = 'bo@x.com';
-    const { reply, sessionId, mails } = await leaveEmail('support', email);
-    assert.equal(reply.contactCaptured, true);
-    assert.equal(leads.length, 0, 'the support bot makes no Lead');
-    assert.equal(tickets.length, 1);
-    assert.deepEqual(
-      { kind: tickets[0].kind, botType: tickets[0].botType, contactEmail: tickets[0].contactEmail, sessionId: tickets[0].sessionId },
-      { kind: 'contact_request', botType: 'support', contactEmail: email, sessionId }
-    );
-    assert.ok(tickets[0].contactNotifiedAt instanceof Date, 'the follow-up is claimed on the ticket');
-    const confirmation = mails.find((m) => m.to === email);
-    assert.ok(confirmation, 'the visitor got the support confirmation');
-    assert.match(confirmation.subject, /Support: your request is registered/);
-    const alert = mails.find((m) => m.label?.startsWith('ticket alert'));
-    assert.ok(alert, 'the team got a ticket alert');
-    assert.equal(alert.replyTo, email);
-    assert.match(alert.text, /left their email with your Support bot/);
-    assert.equal(mails.filter((m) => m.label?.startsWith('lead alert')).length, 0, 'no lead alert for a support visitor');
-
-    // The same email again in that chat: no second ticket, no second round of emails.
-    sendMailMock.mock.resetCalls();
-    await runTenantChat({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, body: { query: `my email is ${email}`, botType: 'support', sessionId } });
-    await waitForBackground();
-    assert.equal(tickets.length, 1, 'no duplicate ticket');
-    assert.equal(sendMailMock.mock.calls.filter((c) => c.arguments[0].to === email || c.arguments[0].label?.startsWith('ticket alert')).length, 0);
-  });
-
-  test('support bot: an email stated inside a question becomes a contact ticket named after the question', async () => {
-    prisma.tenantDocument.findMany = async () => [
-      { title: 'Billing', category: 'FAQ', content: '## Invoices\n\nInvoices are emailed on the 1st of every month.' }
-    ];
-    generateAnswerMock.mock.mockImplementationOnce(async () => ({
-      text: 'Invoices are emailed on the 1st of every month.', provider: 'mock', model: 'mock-1', usage: { promptTokens: 1, completionTokens: 1 }
-    }), 0);
-    const reply = await runTenantChat({
-      tenant: { ...TENANT, teamEmail: 'team@acme.test' },
-      body: { query: 'My email is cy@x.com, when are invoices sent each month?', botType: 'support' }
-    });
-    await waitForBackground();
-    assert.match(reply.answer, /1st of every month/);
-    assert.equal(leads.length, 0);
-    assert.equal(tickets.length, 1);
-    assert.equal(tickets[0].kind, 'contact_request');
-    assert.equal(tickets[0].contactEmail, 'cy@x.com');
-    assert.match(tickets[0].query, /when are invoices sent/);
-  });
-
-  test('an email stated in a question is saved as a lead, and the question is still answered', async () => {
-    prisma.tenantDocument.findMany = async () => [
-      { title: 'Pricing', category: 'Pricing', content: '## Pro plan\n\nThe Pro plan costs 2499 rupees per month and covers 40 flats.' }
-    ];
-    generateAnswerMock.mock.mockImplementationOnce(async () => ({
-      text: 'The Pro plan costs 2499 rupees per month.', provider: 'mock', model: 'mock-1', usage: { promptTokens: 1, completionTokens: 1 }
-    }), 0);
-    const reply = await runTenantChat({
-      tenant: { ...TENANT, teamEmail: 'team@acme.test' },
-      body: { query: 'My work email is ana@x.com, how much does the Pro plan cost per month?', botType: 'sales' }
-    });
-    await waitForBackground();
-
-    assert.match(reply.answer, /2499 rupees per month/);
-    assert.equal(leads.length, 1);
-    assert.deepEqual({ email: leads[0].email, botType: leads[0].botType }, { email: 'ana@x.com', botType: 'sales' });
-    const mails = sendMailMock.mock.calls.map((c) => c.arguments[0]);
-    assert.ok(mails.some((m) => m.to === 'ana@x.com'), 'visitor confirmation');
-    assert.ok(mails.some((m) => m.label?.startsWith('lead alert')), 'team lead alert');
-  });
-
-  test('over SMTP: the visitor and the team each get their email from connect@kgt.solutions, the team\'s replying to the visitor', async () => {
+  test('over SMTP: the Book-consultancy form emails the visitor and the team from connect@kgt.solutions, the team\'s replying to the visitor', async () => {
     const SMTP = {
       SMTP_HOST: 'smtp.office365.com', SMTP_PORT: '587', SMTP_USER: 'connect@kgt.solutions', SMTP_PASS: 'not-a-real-password',
       SMTP_FROM: 'KGT Solutions <connect@kgt.solutions>'
@@ -644,12 +527,12 @@ describe('through runTenantChat', () => {
     sendMailMock.mock.mockImplementation(realSendMail);
     smtpSent.length = 0;
     try {
-      sessions.push({ id: 's1', tenantId: TENANT.id });
+      sessions.push({ id: 's1', tenantId: TENANT.id, botType: 'sales' });
       messages.push(
         { sessionId: 's1', role: 'user', content: 'What plans do you have?', botType: 'sales', createdAt: new Date(1) },
         { sessionId: 's1', role: 'assistant', content: 'Starter and Pro.', botType: 'sales', answered: true, createdAt: new Date(2) }
       );
-      await runTenantChat({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, body: { query: 'my email is ana@x.com', botType: 'sales', sessionId: 's1' } });
+      await submitConnectForm({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, body: { botType: 'sales', email: 'ana@x.com', message: 'How much does the Pro plan cost?', sessionId: 's1' } });
       await waitForBackground();
 
       assert.equal(smtpSent.length, 2, smtpSent.map((m) => m.subject).join(' | '));
@@ -677,12 +560,17 @@ describe('through runTenantChat', () => {
     }
   });
 
-  test('an email the visitor asks about is not a lead, and is never emailed', async () => {
-    sessions.push({ id: 's1', tenantId: TENANT.id });
-    messages.push({ sessionId: 's1', role: 'assistant', content: 'Hi! How can I help?', botType: 'support', createdAt: new Date(1) });
+  // Capture is form-only now: the chat never reads an email out of the
+  // conversation, whether it's a question about an address or the visitor
+  // stating their own. The only way to a Lead/ticket is the connect form.
+  test('an email typed into the chat is never captured — no lead, no email', async () => {
+    sessions.push({ id: 's1', tenantId: TENANT.id, botType: 'sales' });
+    messages.push({ sessionId: 's1', role: 'assistant', content: 'Hi! How can I help?', botType: 'sales', createdAt: new Date(1) });
+    await runTenantChat({ tenant: TENANT, body: { query: 'sure, my email is ana@x.com', botType: 'sales', sessionId: 's1' } });
     await runTenantChat({ tenant: TENANT, body: { query: "my email ana@x.com isn't getting the OTP", botType: 'support', sessionId: 's1' } });
     await waitForBackground();
     assert.equal(leads.length, 0);
+    assert.equal(tickets.length, 0);
     assert.ok(!sendMailMock.mock.calls.some((c) => c.arguments[0].to === 'ana@x.com'));
   });
 

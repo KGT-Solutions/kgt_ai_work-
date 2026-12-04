@@ -32,7 +32,7 @@ const {
 
 // Handoff threshold for profiles that set neither handoffBelow nor minConfidence.
 const DEFAULT_HANDOFF_BELOW = 0.3;
-const RESULT_FLAGS = ['handoff', 'awaitingContact', 'contactCaptured'];
+const RESULT_FLAGS = ['handoff', 'awaitingContact'];
 
 // A message that isn't about the company: ignored fully — a kind redirect (the
 // bridge's contextual OFF_TOPIC wording when it came back that way, else the
@@ -60,11 +60,9 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
   if (actionResult) {
     const result = profile.formatSuccess(actionResult.answer, [], { ...ctx, actionId: actionResult.actionId });
     // Conversation-state flags an action can set (domains/handoffActions.js):
-    // handoff (a person will follow up), awaitingContact (the reply asks for
-    // an email), contactCaptured (one was just left).
+    // handoff (a person will follow up), awaitingContact (the reply offers the
+    // connect form so the visitor can leave their details).
     for (const flag of RESULT_FLAGS) if (actionResult[flag]) result[flag] = true;
-    // The email itself, alongside contactCaptured, for the caller to record as a lead.
-    if (actionResult.contactCaptured && actionResult.contactEmail) result.contactEmail = actionResult.contactEmail;
     await profile.onResult?.(result, query, ctx);
     return result;
   }
@@ -162,7 +160,7 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
     }
     result.handoff = true;
     result.missReason = 'no_answer'; // a knowledge gap: shown in Improvements
-    if (profile.ticketing) result.awaitingContact = true; // offers the connect form / asks for an email
+    if (profile.ticketing) result.awaitingContact = true; // offers the connect form
     await profile.onResult?.(result, query, ctx);
     // Files nothing for an unanswered miss (services/recordStream.js): the gap is
     // in Improvements, and an email left next becomes the contact ticket / lead.

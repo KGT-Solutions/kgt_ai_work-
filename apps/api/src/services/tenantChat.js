@@ -1,6 +1,8 @@
 const prisma = require('../lib/prisma');
 const { logger } = require('../lib/logger');
 const { getEngineAnswer } = require('../engine/chatEngine');
+const { decideFormOffer } = require('../engine/formGate');
+const { hasBuyingIntent } = require('../engine/salesIntent');
 const { resolveLanguage } = require('../engine/language');
 const { matchCatalogProducts } = require('./catalogIngest');
 const { isProductListingIntent, isProductFollowUp } = require('./shared/productMatch');
@@ -12,7 +14,6 @@ const { trackLeadActivity } = require('./leads');
 const { recordTurn } = require('./chatSessions');
 const { buildConnectForm } = require('./connectForm');
 const { notifyIfNeedsAttention } = require('./teamAlerts');
-const { extractStatedEmail } = require('../domains/handoffActions');
 const { randomUUID } = require('crypto');
 const {
   runImageGuardrailPipeline, isImagePipelineEnabled, parseImageDataUrl,
@@ -41,6 +42,10 @@ const MAX_QUERY_LEN = 1000;
 // enough to cover a natural back-and-forth, short enough that a much later,
 // unrelated question doesn't resurrect stale cards.
 const PRODUCT_CONTEXT_TTL_MS = 30 * 60 * 1000;
+// How long the form gate's per-session memory lives (engine/formGate.js): the
+// running count of on-topic misses and the "already auto-offered" flag. Long
+// enough to span one conversation, short enough to forget an abandoned one.
+const FORM_GATE_TTL_MS = 6 * 60 * 60 * 1000;
 // "Do you have Pranaa?", "is the 2 kg tub available?": the visitor is asking
 // whether a product exists, so catalog cards ARE the answer even when the
 // documents had nothing (see the knowledge-gap rule before correctedScope).
@@ -293,8 +298,9 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // and no ETA on any lookup failure.
   const escalation = await escalationContextFor(tenant.id, { lang: language });
 
+  const profile = BOT_PROFILE_FACTORIES[botType](tenant);
   const result = await getEngineAnswer({
-    profile: BOT_PROFILE_FACTORIES[botType](tenant),
+    profile,
     query: engineQuery,
     ctx: {
       tenantId: tenant.id,
@@ -309,7 +315,17 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
 
   // Earlier questions in this conversation (so chips don't repeat them) and
   // this bot's FAQs, read before this turn's messages are written.
-  const [askedRows, faqRow] = await Promise.all([
+  // The form gate's per-session memory (engine/formGate.js), kept in the shared
+  // store so it doesn't need a column or a per-test prisma mock: how many
+  // on-topic misses this conversation has already had, and whether the bot has
+  // already offered the connect form on its own. Best-effort — a store hiccup
+  // just means the gate treats the turn as the first (fails toward conversing,
+  // not toward nagging).
+  const gateKeys = sandbox ? null : {
+    misses: keys.connectFormMisses(tenant.id, session.id),
+    offered: keys.connectFormOffered(tenant.id, session.id)
+  };
+  const [askedRows, faqRow, priorGapMisses, alreadyOffered] = await Promise.all([
     // No persisted messages in a sandbox session — skip the (always empty) read.
     sandbox ? Promise.resolve([]) : prisma.chatMessage.findMany({
       where: { sessionId: session.id, role: 'user' }, orderBy: { createdAt: 'desc' }, take: 50, select: { content: true }
@@ -317,18 +333,19 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
     prisma.tenantFaq.findUnique({
       where: { tenantId: tenant.id },
       select: { supportFaqs: true, salesFaqs: true, supportFaqsHi: true, salesFaqsHi: true }
-    })
+    }),
+    sandbox ? Promise.resolve(0) : store().get(gateKeys.misses).then((v) => Number(v) || 0).catch(() => 0),
+    sandbox ? Promise.resolve(false) : store().get(gateKeys.offered).then((v) => !!v).catch(() => false)
   ]);
 
   // The confidence score is stored here (and on tickets) for staff and
-  // tenant review, never sent to the chat client; neither is the email just
-  // captured, which goes to the lead record, nor the answered flag.
+  // tenant review, never sent to the chat client; neither is the answered flag.
   // offTopic only steers the team alert below. missReason (why a reply missed:
   // no_answer / outage / budget) is stored on the ChatMessage for Improvements.
   // sources (which documents the answer used) are the tenant's review data too:
   // stored on the ChatMessage, and returned only to the dashboard's test chat.
   // missingInfo (what a partial answer couldn't cover) is review data too.
-  const { confidence, contactEmail, answered, offTopic, missReason, missingInfo, sources: answerFrom, ...reply } = result;
+  const { confidence, answered, offTopic, missReason, missingInfo, sources: answerFrom, ...reply } = result;
 
   // Catalog-aware scope correction + product cards. A tenant's own product and
   // brand queries ("list products", "do you have Pranaa?") must be answered
@@ -379,6 +396,46 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   if (correctedScope) reply.answer = catalogLeadIn(botType, language);
   const finalAnswered = !!answered || correctedScope;
   const partialGap = !!answered && !correctedScope && !!missingInfo;
+
+  // ── Form gate (engine/formGate.js) ──
+  // The engine has decided whether this reply *invites* contact (reply.handoff /
+  // awaitingContact / missReason). The gate decides whether that surfaces a
+  // connect form on THIS turn, so the form is earned by the conversation rather
+  // than opening at the start or on every single miss. Capture stays form-only;
+  // this only picks the moment. An explicit "talk to a human" ask or an outage
+  // opens it immediately; an on-topic knowledge gap waits for the 2nd miss; a
+  // sales visitor showing buying intent on an answered turn earns it once warmed
+  // up. Off-topic turns never reach here with an invite, so they can't trigger it.
+  const formDecision = decideFormOffer({
+    // missReason was destructured out of `reply` above; the gate needs it to tell
+    // an explicit ask from a knowledge gap from an outage, so hand it back.
+    reply: { ...reply, missReason }, sandbox, botType,
+    priorUserTurns: askedRows.length,
+    priorGapMisses,
+    buyingIntent: botType === 'sales' && finalAnswered && hasBuyingIntent(effectiveQuery),
+    alreadyOffered
+  });
+  // A buying-intent offer rides on a turn the bot already answered, so it has no
+  // contact invite of its own — add a one-line lead-in; the card renders beneath.
+  if (formDecision.source === 'buying_intent') {
+    reply.answer = `${reply.answer}\n\n${profile.handoffCopy(language).offerForm}`;
+  }
+  // A knowledge gap the gate is holding back this turn (first miss, or before the
+  // engagement minimum): the engine's bridge reply asks "would you like our team
+  // to follow up?", but no form is surfacing, so that question has nothing to
+  // answer it — a dead end the pre-gate code never had, since the form used to
+  // open on every gap. Swap it for a gap-neutral line: no dead-end question, no
+  // promise of a form that isn't there. The follow-up chips below keep the
+  // conversation going, and the 2nd miss (which does open the form) keeps the
+  // engine's original ask, now answered by the card beneath it. Not when the turn
+  // was corrected into a catalog answer (finalAnswered) — that reply stands.
+  if (knowledgeGap && !formDecision.offer && !finalAnswered) {
+    const gapRetry = profile.handoffCopy?.(language)?.gapRetry;
+    if (gapRetry) reply.answer = gapRetry;
+  }
+  // Keep the reply's own flag in step with what the visitor actually sees: the
+  // form shows iff the gate said so. This also drives follow-up suppression below.
+  reply.awaitingContact = formDecision.offer;
   // What this reply was drawn from: the documents behind a knowledge answer,
   // plus the product catalog when cards were shown. Nothing on a non-answer.
   // A catalog-only reply (correctedScope) lists just the catalog.
@@ -407,13 +464,11 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   }
   // Team alerts are for real visitors, not the team testing its own bots.
   const alertTeam = !sandbox;
-  // The email the handoff action took, or one stated in a message that went
-  // to the knowledge base ("my email is ana@x.com — what's the price for 40
-  // seats?"): the question is answered and the lead saved either way.
-  const leadEmail = reply.contactCaptured ? contactEmail : extractStatedEmail(query);  // typed text only — never an address read off an image
-  // Routed by bot (services/recordStream.js): sales → a Lead, support → a
-  // contact ticket. query names the ticket when the email arrived inside a question.
-  if (!sandbox) await trackLeadActivity({ tenant, botType, sessionId: session.id, contactEmail: leadEmail, alertTeam, query: effectiveQuery });
+  // Contact details are captured only by the in-chat connect form
+  // (services/connectForm.js), which files the Lead / SupportTicket directly —
+  // the chat no longer reads emails out of the conversation text. This call now
+  // just re-schedules the summaries of any lead already saved for this session.
+  if (!sandbox) await trackLeadActivity({ tenant, botType, sessionId: session.id, alertTeam, query: effectiveQuery });
   // A handoff or an answer below 25% confidence: tell the team now (throttled; not awaited).
   // A query we answered from the catalog instead is not a miss, so don't alert on it.
   if (alertTeam && !correctedScope) notifyIfNeedsAttention({ tenant, botType, sessionId: session.id, query: effectiveQuery, result });
@@ -443,13 +498,27 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
       logger.warn(`[tenantChat] product context write failed for tenant ${tenant.id}: ${err.message}`);
     }
   }
+  // Advance the form gate's per-session memory: count this on-topic miss so a
+  // later gap can offer on the 2nd one, and remember when the bot has offered on
+  // its own so it doesn't nag again (an explicit ask or an outage is exempt —
+  // those always open the form, so they don't consume the one auto-offer).
+  if (gateKeys) {
+    try {
+      if (knowledgeGap) await store().set(gateKeys.misses, priorGapMisses + 1, FORM_GATE_TTL_MS);
+      if (formDecision.offer && (formDecision.source === 'gap' || formDecision.source === 'buying_intent')) {
+        await store().set(gateKeys.offered, true, FORM_GATE_TTL_MS);
+      }
+    } catch (err) {
+      logger.warn(`[tenantChat] form-gate state write failed for tenant ${tenant.id}: ${err.message}`);
+    }
+  }
 
-  // When the bot is handing off and inviting contact (awaitingContact), tell the
-  // widget to render the connect form — "Book consultancy" (sales) / "Raise a
-  // ticket" (support) — so the visitor can give their details in one step
-  // instead of only typing an email. A visitor who just leaves an email in chat
-  // (contactCaptured) needs no form. Additive: typing an email still works.
-  const form = reply.awaitingContact && !reply.contactCaptured
+  // When the form gate decided to offer contact on this turn (reply.awaitingContact
+  // now mirrors that decision), tell the widget to render the connect form —
+  // "Book consultancy" (sales) / "Raise a ticket" (support). This is the one and
+  // only way a visitor gives their details; the form submission
+  // (services/connectForm.js) creates the record.
+  const form = reply.awaitingContact
     ? buildConnectForm({ botType, tenant })
     : undefined;
 

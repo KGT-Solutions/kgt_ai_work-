@@ -254,11 +254,10 @@ async function notifyLeadCaptured({ tenant, lead, summary = null }) {
 /**
  * Whether a turn needs a person's attention: a handoff, or a reply whose
  * confidence is known and below LOW_CONFIDENCE_ALERT_BELOW. Off-topic
- * redirects ("what's the capital of France?") and the turn that captured an
- * email are not.
+ * redirects ("what's the capital of France?") are not.
  */
 function needsAttention(result) {
-  if (!result || result.offTopic || result.contactCaptured) return null;
+  if (!result || result.offTopic) return null;
   if (result.handoff) return 'handoff';
   const c = result.confidence;
   if (typeof c === 'number' && c < lowConfidenceBelow()) return 'low_confidence';

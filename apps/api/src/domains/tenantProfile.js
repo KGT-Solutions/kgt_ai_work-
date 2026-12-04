@@ -381,26 +381,24 @@ function salesSmallTalkCopy(tenant, lang) {
 function supportHandoffCopy(lang) {
   if (pickLang(lang) === 'hi') {
     return {
-      human: 'ज़रूर — मुझे आपको हमारी टीम से जोड़ने में ख़ुशी होगी। बस यहाँ अपना ईमेल साझा कीजिए और कोई न कोई ' +
+      human: 'ज़रूर — मुझे आपको हमारी टीम से जोड़ने में ख़ुशी होगी। बस नीचे दिया गया छोटा फ़ॉर्म भरिए और कोई न कोई ' +
         'आपसे संपर्क करेगा।',
-      demo: 'इसमें मदद करके ख़ुशी होगी! हमारी टीम आपको इसकी पूरी जानकारी दे सकती है — यहाँ अपना ईमेल साझा कीजिए और ' +
+      demo: 'इसमें मदद करके ख़ुशी होगी! हमारी टीम आपको इसकी पूरी जानकारी दे सकती है — नीचे दिया गया फ़ॉर्म भरिए और ' +
         'वे समय तय करने के लिए आपसे संपर्क करेंगे।',
-      thanks: (email) => `धन्यवाद! मैंने यह हमारी टीम तक पहुँचा दिया है, और वे ${email} पर आपसे संपर्क करेंगे। ` +
-        'इस बीच क्या मैं किसी और चीज़ में मदद करूँ?',
-      passedOn: (email) => `मैंने हमारी टीम को बता दिया है — वे ${email} पर आपसे संपर्क करेंगे।`,
-      askEmail: 'बढ़िया! हमारी टीम आपसे किस ईमेल पर संपर्क करे?',
+      offerForm: 'बढ़िया! बस नीचे दिया गया फ़ॉर्म भरिए और हमारी टीम आपसे संपर्क करेगी।',
+      gapRetry: 'मुझे इसका साफ़ जवाब नहीं मिल पाया। क्या आप इसे थोड़ा अलग तरीक़े से पूछ सकते हैं, या नीचे दिए गए ' +
+        'सवालों में से कोई चुन सकते हैं?',
       declined: 'कोई बात नहीं! अगर और कुछ हो तो मैं यहीं हूँ।'
     };
   }
   return {
-    human: "Of course — I'd be glad to connect you with our team. Just share your email here and someone " +
+    human: "Of course — I'd be glad to connect you with our team. Just fill in the quick form below and someone " +
       'will get back to you.',
-    demo: "Happy to help with that! Our team can walk you through it — share your email here and they'll " +
+    demo: "Happy to help with that! Our team can walk you through it — fill in the form below and they'll " +
       'reach out to set up a time.',
-    thanks: (email) => `Thank you! I've passed this to our team, and they'll reach out to you at ${email}. ` +
-      'Is there anything else I can help with in the meantime?',
-    passedOn: (email) => `I've let our team know — they'll reach out to you at ${email}.`,
-    askEmail: "Lovely! What's the best email for our team to reach you at?",
+    offerForm: 'Lovely! Just fill in the form below and our team will get back to you.',
+    gapRetry: "I couldn't find a clear answer to that one. Could you try rephrasing it, or pick one of the " +
+      'questions below?',
     declined: "No problem at all! I'm right here if anything else comes up."
   };
 }
@@ -408,26 +406,24 @@ function supportHandoffCopy(lang) {
 function salesHandoffCopy(tenant, lang) {
   if (pickLang(lang) === 'hi') {
     return {
-      human: 'बिलकुल — मैं हमारी टीम से किसी को आपसे व्यक्तिगत रूप से संपर्क करने को कहूँगा। आपसे किस ईमेल पर ' +
-        'संपर्क करें?',
-      demo: `मुझे दिखाने में ख़ुशी होगी कि ${tenant.name} आपके जैसी टीम के लिए कैसे काम करता है! यहाँ अपना ईमेल ` +
-        'साझा कीजिए और हम आपके लिए सुविधाजनक समय पर एक छोटा डेमो तय करने के लिए संपर्क करेंगे।',
-      thanks: (email) => `बढ़िया, धन्यवाद! हमारी टीम ${email} पर आपसे संपर्क करेगी। इस बीच, क्या ` +
-        `${tenant.name} के बारे में कुछ और जानना चाहेंगे?`,
-      passedOn: (email) => `बढ़िया — मैंने यह आगे पहुँचा दिया है, और हमारी टीम ${email} पर आपसे संपर्क करेगी।`,
-      askEmail: 'बढ़िया! हमारी टीम आपसे किस ईमेल पर संपर्क करे?',
+      human: 'बिलकुल — मैं हमारी टीम से किसी को आपसे व्यक्तिगत रूप से संपर्क करने को कहूँगा। बस नीचे दिया गया छोटा ' +
+        'फ़ॉर्म भरिए।',
+      demo: `मुझे दिखाने में ख़ुशी होगी कि ${tenant.name} आपके जैसी टीम के लिए कैसे काम करता है! नीचे दिया गया ` +
+        'फ़ॉर्म भरिए और हम आपके लिए सुविधाजनक समय पर एक छोटा डेमो तय करने के लिए संपर्क करेंगे।',
+      offerForm: 'बढ़िया! बस नीचे दिया गया फ़ॉर्म भरिए और हमारी टीम आपसे संपर्क करेगी।',
+      gapRetry: 'मेरे पास अभी इसका सटीक जवाब नहीं है। कृपया इसे थोड़ा अलग तरीक़े से पूछें, या नीचे दिए गए ' +
+        'सवालों में से कोई देखें।',
       declined: `कोई बात नहीं! अगर ${tenant.name} के बारे में और कुछ मन में हो, तो मैं मदद के लिए हाज़िर हूँ।`
     };
   }
   return {
-    human: "Absolutely — I'll have someone from our team reach out to you personally. What's the best email " +
-      'to reach you at?',
-    demo: `I'd love to show you how ${tenant.name} works for a team like yours! Share your email here and ` +
+    human: "Absolutely — I'll have someone from our team reach out to you personally. Just fill in the quick " +
+      'form below.',
+    demo: `I'd love to show you how ${tenant.name} works for a team like yours! Fill in the form below and ` +
       "we'll reach out to set up a quick walkthrough at a time that suits you.",
-    thanks: (email) => `Perfect, thank you! Our team will be in touch at ${email}. In the meantime, ` +
-      `is there anything you'd like to know about ${tenant.name}?`,
-    passedOn: (email) => `Great — I've passed that along, and our team will be in touch at ${email}.`,
-    askEmail: "Wonderful! What's the best email for our team to reach you at?",
+    offerForm: 'Wonderful! Just fill in the form below and our team will be in touch.',
+    gapRetry: "I don't have an exact answer to that just yet. Try rephrasing it, or explore one of the " +
+      'questions below.',
     declined: `Totally fine! If anything else about ${tenant.name} is on your mind, I'm happy to help.`
   };
 }

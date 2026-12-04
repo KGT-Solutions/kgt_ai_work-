@@ -221,7 +221,7 @@ describe('claiming a conversation before summarizing it', () => {
 });
 
 describe('team alerts', () => {
-  test('needsAttention: handoffs and answers below 25%, never off-topic redirects or the email-captured turn', () => {
+  test('needsAttention: handoffs and answers below 25%, never off-topic redirects', () => {
     assert.equal(needsAttention({ handoff: true }), 'handoff');
     assert.equal(needsAttention({ confidence: 0.24 }), 'low_confidence');
     assert.equal(needsAttention({ confidence: 0.25 }), null);
@@ -229,7 +229,6 @@ describe('team alerts', () => {
     for (const c of [0.33, 0.44, 0.5]) assert.equal(needsAttention({ confidence: c, answered: true }), null);
     assert.equal(needsAttention({ confidence: undefined }), null); // greetings and actions carry no score
     assert.equal(needsAttention({ confidence: 0.1, offTopic: true }), null);
-    assert.equal(needsAttention({ handoff: true, contactCaptured: true }), null);
   });
 
   test('LOW_CONFIDENCE_ALERT_BELOW moves the threshold', () => {
