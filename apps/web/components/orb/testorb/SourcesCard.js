@@ -17,6 +17,7 @@ export default function SourcesCard({ subtitle, sources = [] }) {
           </li>
         ))}
       </ul>
+      <p className="mt-4 orb-small text-orb-secondary">FAQ is read first for patient questions. Policies &amp; pricing is trusted for money and refunds.</p>
     </Card>
   );
 }

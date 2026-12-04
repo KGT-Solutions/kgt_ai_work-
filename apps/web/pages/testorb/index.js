@@ -63,6 +63,12 @@ export default function TestOrbPage() {
   const report = readiness?.report || null;
   const botReport = report?.bots?.[bot] || null;
   const readinessScore = botReport?.score ?? 0;
+  // Both bots' scores for the readiness segment (the chat follows this `bot` too).
+  const botScoreOf = (b) => report?.bots?.[b]?.score;
+  const botOptions = [
+    { value: 'support', label: botScoreOf('support') != null ? `Support ${botScoreOf('support')}` : 'Support' },
+    { value: 'sales', label: botScoreOf('sales') != null ? `Sales ${botScoreOf('sales')}` : 'Sales' }
+  ];
   // What to add: the to-do list to fully train this bot, falling back to its gaps.
   const toAdd = botReport ? (botReport.requirements?.length ? botReport.requirements : (botReport.criticalGaps || [])) : [];
   const readinessNote =
@@ -127,7 +133,7 @@ export default function TestOrbPage() {
   return (
     <>
       <Head><title>Test Orb · Orb</title></Head>
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 lg:gap-7">
           <div>
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="orb-page-title text-orb-ink">Test Orb</h1>
@@ -136,16 +142,23 @@ export default function TestOrbPage() {
             <p className="mt-1 orb-body text-orb-secondary">Day 1 · 6 Oct. Orb answers only from your knowledge. Nothing is on your website yet.</p>
           </div>
 
-          <Banner
-            icon={<IconPlay size={16} />}
-            title="Ask a few real patient questions."
-            body="When you’re happy with the answers, install Orb on your site."
-            action={<Button variant="primary" size="md">Install on your site</Button>}
-          />
+          {/* Desktop: the Banner. Mobile (4A): plain text + a full-width button. */}
+          <div className="hidden lg:block">
+            <Banner
+              icon={<IconPlay size={16} />}
+              title="Ask a few real patient questions."
+              body="When you’re happy with the answers, install Orb on your site."
+              action={<Button variant="primary" size="md">Install on your site</Button>}
+            />
+          </div>
+          <div className="flex flex-col gap-3 lg:hidden">
+            <p className="orb-body text-orb-secondary">Ask a few real patient questions. When you’re happy with the answers, install Orb on your site.</p>
+            <Button variant="primary" size="onb">Install on your site</Button>
+          </div>
 
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[1fr_400px]">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_400px] lg:gap-7">
             <TestChatCard
-              bot={bot} onBot={setBot}
+              bot={bot}
               lang={lang} onLang={setLang}
               messages={threads[bot]}
               pending={pending[bot]}
@@ -160,7 +173,7 @@ export default function TestOrbPage() {
               onStarter={(q) => send(q)}
               onFollowUp={(q) => send(q)}
             />
-            <div className="flex flex-col gap-7">
+            <div className="flex flex-col gap-3 lg:gap-7">
               <KnowledgeReadinessPanel
                 score={readinessScore}
                 max={100}
@@ -171,6 +184,7 @@ export default function TestOrbPage() {
                 toAddTitle="What to add to reach Ready (80%)"
                 toAdd={toAdd}
                 onAdd={() => { window.location.href = '/knowledge'; }}
+                bot={bot} onBot={setBot} bots={botOptions}
               />
               <SourcesCard subtitle={sourcesSubtitle} sources={sources} />
             </div>

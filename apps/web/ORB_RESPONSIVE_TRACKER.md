@@ -108,13 +108,26 @@ Shell: `components/shell/OrbShell.js` (already responsive) via `orbLayout`.
 | Overview | `/overview` | `pages/overview/index.js` | 🟡 | `1068-2653` (1A) | Mobile reflow pass: **Needs you first** (order swap), filters → **scrolling chip row** + mobile "Preview on your site" button, shared **`Card`** now 16px/r12 on mobile. Reuses existing cards (stack cleanly). **Deferred (Figma-only):** readiness **Support/Sales segmented toggle (86/92)** not in current card. Charts rely on recharts responsive width. **Visual check pending** (page is auth-gated; couldn't screenshot via remote browser). |
 | Knowledge | `/knowledge` | `pages/knowledge/index.js` | 🟡 | `1069-4764` (M2 board) | **In progress** (big multi-screen). ✅ Keystone: shared **`Drawer`** now full-screen sub-page on mobile (Back+title, desc in body, bottom bar + safe area) → cascades to Scan/Upload/Write. ✅ **2A**: `KnowledgeTable` → stacked entry rows + ⋯; filter chip row; page gaps. ✅ **2B.9/2B.11**: `KnowledgeRowMenu` (menu + confirm delete) via `Sheet` (added `actionIcon`/`secondaryVariant`). ✅ **2B.4** toast (`Toast` common component, wired to scan add). ✅ **2B.1–2B.8** all three drawer footers → mobile (note above, full-size buttons); Upload shows "Browse files" on phones. The responsive Drawer gives every flow the full-screen sub-page shell. ✅ **Refinements (uncommitted — pending review):** **2B.3** category-picker `Sheet` (mobile chip → picker; native Select on desktop); **2B.10** edit-prefill — Write drawer edits an existing entry (prefill + `updateDocument`, "Edit entry" / "Save changes"); **2D** full-width **`Segmented`** Support/Sales switcher with both scores on mobile (Select on desktop; added `fullWidth` to Segmented); **delete** wired to `ws.deleteDocument` + invalidate + toast. Toast made generic (message + optional action). **Still open:** scan toast **Undo** action (UI only — would need an undo-last-add endpoint). |
 | Actions | `/actions` | `pages/actions/index.js` | ✅ | `1072-4209` (3A) | Mobile reflow (reference only, not a copy). **Your actions first** on mobile (order swap); `ActionsTable` → stacked blocks (title+toggle, triggers, effect, stat); `TemplatesCard` → list rows (tiles on desktop); `IntegrationsCard` already flex-rows; `EditActionDrawer` inherits the responsive Drawer. **Kept the current reduced data** — did NOT copy the Figma's fuller sample (6 actions/6 templates/4 destinations, extra pills, "Patient enquiries this week" footnote). |
-| Test Orb | `/testorb` | `pages/testorb/index.js` | ⬜ | | chat + readiness + sources |
+| Test Orb | `/testorb` | `pages/testorb/index.js` | ✅ | `1072-4923` (4A) | Built to the Figma. Intro → plain text + full-width button (Banner on desktop). Readiness: **Support/Sales segment (both scores)** + **score ring** (`OrbGauge`) + "what to add" **+ icons**. Chat: **language-only** toggle (bot moved to readiness), **image-attach hidden on mobile**. Sources: "FAQ is read first…" note. ⚠️ Readiness ring/segment + bot-toggle move apply to **desktop too** (now consistent with Overview/Knowledge readiness). **Blocked without data — see below.** |
 | Install | `/install` | `pages/install/index.js` | ⬜ | | snippet/key cards |
 | Conversations | `/conversations` | `pages/conversations/index.js` | ⬜ | | list + detail split |
 | Tickets | `/tickets` | `pages/tickets/index.js` | ⬜ | | list + detail split |
 | Leads | `/leads` | `pages/leads/index.js` | ⬜ | | table + drawer |
 | Usage | `/usage` | `pages/usage/index.js` | ⬜ | | charts + tables |
 | Email | `/email` | `pages/email/index.js` | ⬜ | | sender + sent table |
+
+## B.1 Blocked without data (API doesn't provide it)
+Figma shows information/behaviour the current API/data layer can't supply. Built the rest; these wait on the backend. Flagged on-canvas in Figma where noted.
+
+> Full write-up (incl. what each needs from the backend, and which pages are still on mock data): **`docs/ORB_NON_API_DATA.md`**.
+
+| Screen | Figma shows | What's missing in the API/data |
+|--------|-------------|--------------------------------|
+| **Test Orb** (4A) | Each source's **type / page count** — "11 pages", "PDF, 2 pages", "Written entry" | The document data has `category` + `content` only — no file type or page count. |
+| **Test Orb** (4A) | **"No matching knowledge"** Orb reply + an **"Add this answer"** button | The chat API doesn't flag a no-match turn, and there's no add-answer-from-chat flow. (Figma note on frame `1275:11393`.) |
+| **Knowledge** (2B.4) | Scan "Added" toast with **Undo** | No "undo last add" endpoint — the just-added docs get new IDs, so Undo can't reverse them. |
+| **Onboarding** (0G/0H) | Exact copy — "already started" note, OTP **tries-left** / resend **countdown** | Depends on the API returning `err.data.code` + `attemptsLeft` / `retryAfter`; degrades to a generic notice if absent. |
+| **Reset password** (0M) | "…you'll stay signed in here" | `resetPassword` would need to return a session token to keep the user logged in; otherwise routes to sign-in. |
 
 ## C. Shared chrome / components
 | Item | File | Status | Notes |
