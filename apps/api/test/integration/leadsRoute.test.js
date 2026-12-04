@@ -40,6 +40,13 @@ before(async () => {
     }
     return [...groups.values()];
   };
+  // The /leads "fromForm" conversion metric. Not recorded in `queries`: like
+  // groupBy, it is a count the route always runs, not the lead-list read the
+  // botType assertions below are about.
+  prisma.lead.count = async ({ where }) => rows.filter((r) => matches(r, where)).length;
+  // The "escalated" badge on each conversation (ticketsBySession). These
+  // fixtures have no tickets, so none of them is escalated.
+  prisma.supportTicket.findMany = async () => [];
   prisma.lead.findFirst = async ({ where }) => rows.find((r) => matches(r, where)) || null;
   prisma.lead.update = async ({ where, data }) => Object.assign(rows.find((r) => r.id === where.id), data);
 

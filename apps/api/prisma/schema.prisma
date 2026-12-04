@@ -58,12 +58,6 @@ model Tenant {
   // Where lead and low-confidence alerts go (services/teamAlerts.js). Null =
   // the signup email, then the tenant's dashboard users. Lower-cased.
   teamEmail            String?
-  // DORMANT: per-bot public contact emails once shown in the in-chat connect
-  // form. That line was removed (all visitor mail goes through the tenant's own
-  // sender); nothing reads or writes these columns now. Kept to avoid a
-  // destructive migration.
-  salesContactEmail    String?
-  supportContactEmail  String?
   // Soft monthly AI spend cap: the maximum LLM tokens (prompt + completion) this
   // tenant may spend per calendar month before the bots stop calling the model and
   // fall back to a human handoff (engine/usageTracking.isTenantOverBudget, enforced

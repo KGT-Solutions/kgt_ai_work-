@@ -17,8 +17,19 @@ const router = express.Router();
 // recipient on top of the 60s resend cooldown, so the form can't be used to
 // flood someone's inbox.
 // OTP_SEND_IP_MAX only exists for the e2e stack, which signs every test's
-// company up from one IP; production keeps 5.
-const isSendIpLimited = createIpRateLimiter({ name: 'otp-send-ip', max: Number(process.env.OTP_SEND_IP_MAX) || 5, windowMs: 15 * 60 * 1000 });
+// company up from one IP (docker-compose.e2e.yml sets 20). It is IGNORED under
+// DEPLOY_ENV=production, so a value that leaks into a production env file can
+// never relax this anti-abuse cap — the one env var here that an attacker would
+// most want raised. Keyed on DEPLOY_ENV, not NODE_ENV, because this project's
+// Dockerfile sets NODE_ENV=production for the local and e2e stacks too (see
+// utils/assertProdSafety.js).
+const OTP_SEND_IP_DEFAULT = 5;
+const otpSendIpMax = () => {
+  if (process.env.DEPLOY_ENV === 'production') return OTP_SEND_IP_DEFAULT;
+  const n = Number(process.env.OTP_SEND_IP_MAX);
+  return Number.isInteger(n) && n > 0 ? n : OTP_SEND_IP_DEFAULT;
+};
+const isSendIpLimited = createIpRateLimiter({ name: 'otp-send-ip', max: otpSendIpMax(), windowMs: 15 * 60 * 1000 });
 const isSendEmailLimited = createIpRateLimiter({ name: 'otp-send-email', max: 5, windowMs: 60 * 60 * 1000 });
 // Guessing is also capped per code (5 attempts); this bounds it per IP across codes.
 const isVerifyIpLimited = createIpRateLimiter({ name: 'otp-verify-ip', max: 20, windowMs: 15 * 60 * 1000 });

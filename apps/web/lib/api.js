@@ -374,8 +374,6 @@ function workspace(base, auth) {
     // Who gets lead and needs-attention alerts: { teamEmail, recipients, lowConfidenceBelow }
     getNotifications: () => r('/notifications'),
     updateNotifications: (teamEmail) => r('/notifications', { method: 'PATCH', body: { teamEmail } }),
-    // Public, visitor-facing contact emails shown in the in-chat connect form
-    // ("Book consultancy" / "Raise a ticket"): { salesContactEmail, supportContactEmail }.
     getUsage: () => r('/usage'),
     getDailyUsage: (days = 30) => r(`/usage/daily?days=${days}`),
     // "When visitors chat": questions by weekday × hour. tz = the browser's zone,
