@@ -105,7 +105,7 @@ Shell: `components/shell/OrbShell.js` (already responsive) via `orbLayout`.
 
 | Screen | Route | File | Status | Figma | Notes |
 |--------|-------|------|:------:|-------|-------|
-| Overview | `/overview` | `pages/overview/index.js` | ⬜ | | many cards in `components/orb/overview/` |
+| Overview | `/overview` | `pages/overview/index.js` | 🟡 | `1068-2653` (1A) | Mobile reflow pass: **Needs you first** (order swap), filters → **scrolling chip row** + mobile "Preview on your site" button, shared **`Card`** now 16px/r12 on mobile. Reuses existing cards (stack cleanly). **Deferred (Figma-only):** readiness **Support/Sales segmented toggle (86/92)** not in current card. Charts rely on recharts responsive width. **Visual check pending** (page is auth-gated; couldn't screenshot via remote browser). |
 | Knowledge | `/knowledge` | `pages/knowledge/index.js` | ⬜ | | table + drawers |
 | Actions | `/actions` | `pages/actions/index.js` | ⬜ | | table + edit drawer |
 | Test Orb | `/testorb` | `pages/testorb/index.js` | ⬜ | | chat + readiness + sources |
@@ -119,8 +119,10 @@ Shell: `components/shell/OrbShell.js` (already responsive) via `orbLayout`.
 ## C. Shared chrome / components
 | Item | File | Status | Notes |
 |------|------|:------:|-------|
-| Orb shell (rail + mobile drawer) | `components/shell/OrbShell.js` | ✅ | already responsive; revisit if Figma differs |
+| Orb shell (rail + mobile drawer) | `components/shell/OrbShell.js` | ✅ | responsive; now also renders the bottom tab bar on mobile + reserves its space (content `pb` + `env(safe-area-inset-bottom)`) |
+| **Bottom tab bar** | `components/shell/OrbTabBar.js` | ✅ | **NEW.** Figma `1068-2694` / `Mobile/Tab bar`. 4 tabs (Overview · Conversations · Tickets · Leads & bookings) using `MobileIcon`; active = dark on surface-base pill; Tickets yellow count badge; 56px + safe-area inset (no drawn home bar). Mobile only (`lg:hidden`). |
 | Orb sidebar | `components/shell/OrbSidebar.js` | ⬜ | verify rail content on tablet/mobile drawer |
+| Mobile top bar (Menu/Orb/**Search/Bell**) | `components/shell/OrbShell.js` | ⬜ | current mobile top bar is Menu+Orb only; DS wants Search + Bell added |
 
 ## D. Out of responsive scope (previews/sandboxes)
 | Screen | Route | File | Status |

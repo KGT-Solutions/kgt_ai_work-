@@ -2,9 +2,9 @@ import { Card, Pill, Button } from '..';
 
 // "Needs you" — the queue of things requiring the team, each with a one-tap action.
 // props: count, items [{ id, badge, title, sub, actionLabel, onAction }], note { text, onDetails }
-export default function NeedsYouCard({ count, items = [], note }) {
+export default function NeedsYouCard({ count, items = [], note, className = '' }) {
   return (
-    <Card title="Needs you" headerRight={<Pill tone="yellow">{count}</Pill>}>
+    <Card title="Needs you" headerRight={<Pill tone="yellow">{count}</Pill>} className={className}>
       <ul className="-mt-2 divide-y divide-orb-hairline">
         {items.map((it) => (
           <li key={it.id} className="flex items-center gap-3 py-3">

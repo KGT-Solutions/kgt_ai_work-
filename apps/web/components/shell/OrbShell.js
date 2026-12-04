@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Head from 'next/head';
 import { Dialog, DialogPanel, DialogBackdrop } from '@headlessui/react';
 import OrbSidebar from './OrbSidebar';
+import OrbTabBar from './OrbTabBar';
 import { useSession } from './DashboardShell';
 
 // Orb Console shell — hosts the OrbSidebar (Figma node 244:118) responsively:
@@ -83,10 +84,14 @@ export default function OrbShell({ children }) {
       </Dialog>
 
       {/* Main content area (Orb §7: main shell to the right of the 232px rail).
-          Full width — pages cap their own content width as needed. */}
+          Full width — pages cap their own content width as needed. On mobile the
+          bottom padding clears the fixed tab bar (+ the home-indicator safe area). */}
       <main className="lg:pl-[232px]">
-        <div className="min-h-[calc(100vh-56px)] w-full bg-orb-white p-5 lg:min-h-screen lg:p-10">{children}</div>
+        <div className="min-h-[calc(100vh-56px)] w-full bg-orb-white p-5 pb-[calc(72px+env(safe-area-inset-bottom))] lg:min-h-screen lg:p-10">{children}</div>
       </main>
+
+      {/* Bottom tab bar — the four quick pages (mobile only). */}
+      <OrbTabBar />
     </div>
   );
 }

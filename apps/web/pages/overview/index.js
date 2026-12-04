@@ -96,25 +96,27 @@ export default function OverviewPage() {
   return (
     <>
       <Head><title>Overview · Orb</title></Head>
-      {/* Overview content caps at 1200px (Orb §7 main shell) and centres. */}
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      {/* Overview content caps at 1200px (Orb §7 main shell) and centres.
+          Mobile: one column, 12px rhythm, and "Needs you" first (DS: action before
+          reporting). Desktop: the two-column rows, unchanged. */}
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 lg:gap-7">
           <OverviewHeader
             live={DATA.live}
             rangeValue={range} rangeOptions={DATA.rangeOptions} onRangeChange={(e) => setRange(e.target.value)}
             branchValue={branch} branchOptions={DATA.branchOptions} onBranchChange={(e) => setBranch(e.target.value)}
           />
 
-          {/* Row 1 */}
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[612fr_480fr]">
-            <KnowledgeReadinessCard {...DATA.readiness} />
-            <NeedsYouCard {...DATA.needsYou} />
+          {/* Row 1 — Needs you first on mobile, Knowledge readiness left on desktop */}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
+            <KnowledgeReadinessCard className="order-2 lg:order-1" {...DATA.readiness} />
+            <NeedsYouCard className="order-1 lg:order-2" {...DATA.needsYou} />
           </div>
 
           {/* Row 2 */}
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[612fr_480fr]">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
             <PatientEnquiriesCard {...DATA.enquiries} />
-            <div className="flex flex-col gap-7">
-              <div className="grid grid-cols-2 gap-7">
+            <div className="flex flex-col gap-3 lg:gap-7">
+              <div className="grid grid-cols-2 gap-3 lg:gap-7">
                 <StatCard title="Answered by Orb" value="87%" delta={{ tone: 'tint', label: '+2 pts' }} />
                 <StatCard title="Cost per enquiry" value="₹65" delta={{ tone: 'tint', label: '−₹8' }} />
               </div>
@@ -123,7 +125,7 @@ export default function OverviewPage() {
           </div>
 
           {/* Row 3 */}
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[612fr_480fr]">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
             <VisitToBookingCard {...DATA.funnel} />
             <WhenVisitorsTalkCard {...DATA.whenTalk} />
           </div>

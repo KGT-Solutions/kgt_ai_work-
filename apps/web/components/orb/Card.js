@@ -7,10 +7,11 @@ import { cx } from './util';
 // props: title, headerRight, children, className, bodyClassName, as
 export default function Card({ title, subtitle, headerRight, children, className = '', bodyClassName = '', as: Tag = 'section' }) {
   const hasHeader = title != null || subtitle != null || headerRight != null;
+  // Mobile-first (DS §4): 16 padding / r12 on phones, 28 / r16 at `lg`.
   return (
-    <Tag className={cx('flex flex-col rounded-2xl border border-orb-hairline bg-orb-white', className)}>
+    <Tag className={cx('flex flex-col rounded-xl border border-orb-hairline bg-orb-white lg:rounded-2xl', className)}>
       {hasHeader && (
-        <div className="flex items-start gap-3 px-7 pt-7">
+        <div className="flex items-start gap-3 px-4 pt-4 lg:px-7 lg:pt-7">
           {(title || subtitle) && (
             <div className="min-w-0">
               {title && <h3 className="orb-card-title text-orb-ink">{title}</h3>}
@@ -20,7 +21,7 @@ export default function Card({ title, subtitle, headerRight, children, className
           {headerRight && <div className="ml-auto flex items-center gap-2">{headerRight}</div>}
         </div>
       )}
-      <div className={cx(hasHeader ? 'px-7 pb-7 pt-4' : 'p-7', 'flex-1', bodyClassName)}>{children}</div>
+      <div className={cx(hasHeader ? 'px-4 pb-4 pt-3 lg:px-7 lg:pb-7 lg:pt-4' : 'p-4 lg:p-7', 'flex-1', bodyClassName)}>{children}</div>
     </Tag>
   );
 }

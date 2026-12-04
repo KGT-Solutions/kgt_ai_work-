@@ -4,10 +4,10 @@ import { OrbGauge } from '../charts';
 // "Knowledge readiness" — gauge + status + the gaps keeping the score down.
 // props: score, max, marker, status {label, tone}, checkedAt, gapsNote, gaps [string], onExpand, onFillGap
 export default function KnowledgeReadinessCard({
-  score, max = 100, marker, status, checkedAt, gapsNote, gaps = [], onExpand, onFillGap
+  score, max = 100, marker, status, checkedAt, gapsNote, gaps = [], onExpand, onFillGap, className = ''
 }) {
   return (
-    <Card title="Knowledge readiness" headerRight={<CardExpandButton onClick={onExpand} label="Expand Knowledge readiness" />}>
+    <Card title="Knowledge readiness" headerRight={<CardExpandButton onClick={onExpand} label="Expand Knowledge readiness" />} className={className}>
       <div className="flex flex-col gap-6 sm:flex-row sm:items-center">
         <div className="shrink-0">
           <OrbGauge value={score} max={max} markerLabel={marker} />
