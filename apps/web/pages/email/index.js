@@ -21,13 +21,13 @@ export default function EmailPage() {
   return (
     <>
       <Head><title>Email · Orb</title></Head>
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 lg:gap-7">
           <div>
             <h1 className="orb-page-title text-orb-ink">Email</h1>
             <p className="mt-1 orb-body text-orb-secondary">The emails Orb sends for you, who they come from and who gets them.</p>
           </div>
 
-          <div className="grid grid-cols-1 items-stretch gap-7 lg:grid-cols-[612fr_480fr]">
+          <div className="grid grid-cols-1 items-stretch gap-6 lg:gap-7 lg:grid-cols-[612fr_480fr]">
             <EmailsCard />
             <SenderCard />
           </div>

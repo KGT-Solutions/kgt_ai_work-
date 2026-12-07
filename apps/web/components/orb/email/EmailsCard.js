@@ -6,7 +6,7 @@ import { Toggle, cx, IconClose, IconPlus } from '..';
 
 function ToggleRow({ title, desc, on, onToggle, children }) {
   return (
-    <div className="px-7 py-4">
+    <div className="px-4 py-4 lg:px-7">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="orb-body-strong text-orb-ink">{title}</p>
@@ -34,13 +34,13 @@ export default function EmailsCard({ recipients: initialRecipients = ['frontdesk
   const toggle = (k) => setOn((s) => ({ ...s, [k]: !s[k] }));
 
   return (
-    <div className="rounded-2xl border border-orb-hairline bg-orb-white">
-      <div className="border-b border-orb-hairline px-7 py-6">
+    <div className="rounded-xl border border-orb-hairline bg-orb-white lg:rounded-2xl">
+      <div className="border-b border-orb-hairline px-4 py-5 lg:px-7 lg:py-6">
         <p className="orb-card-title text-orb-ink">Emails Orb sends</p>
         <p className="mt-0.5 orb-small text-orb-secondary">Switch each one on or off.</p>
       </div>
 
-      <p className="px-7 pt-4 orb-small-medium text-orb-secondary">To visitors</p>
+      <p className="px-4 pt-4 orb-small-medium text-orb-secondary lg:px-7">To visitors</p>
       <ToggleRow
         title="Confirmation with a recap"
         desc="Sent when a visitor leaves their email. It quotes only Orb’s answers from your knowledge, never what the visitor typed. One per address per day."
@@ -55,13 +55,13 @@ export default function EmailsCard({ recipients: initialRecipients = ['frontdesk
         </div>
       </ToggleRow>
 
-      <p className="border-t border-orb-hairline px-7 pt-4 orb-small-medium text-orb-secondary">To your team</p>
+      <p className="border-t border-orb-hairline px-4 pt-4 orb-small-medium text-orb-secondary lg:px-7">To your team</p>
       <div className="divide-y divide-orb-hairline">
         <ToggleRow title="New lead" desc="Name, contact, what they asked for and the AI summary." on={on.newLead} onToggle={() => toggle('newLead')} />
         <ToggleRow title="Visitor asked for a person" desc="The chat and the visitor’s details, as soon as they ask." on={on.askedPerson} onToggle={() => toggle('askedPerson')} />
       </div>
 
-      <div className="border-t border-orb-hairline px-7 py-4">
+      <div className="border-t border-orb-hairline px-4 py-4 lg:px-7">
         <p className="orb-small-medium text-orb-secondary">Team emails go to</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {recipients.map((a) => <AddressChip key={a} label={a} onRemove={() => setRecipients((xs) => xs.filter((x) => x !== a))} />)}
@@ -71,7 +71,7 @@ export default function EmailsCard({ recipients: initialRecipients = ['frontdesk
         </div>
       </div>
 
-      <div className="border-t border-orb-hairline px-7 py-3.5">
+      <div className="border-t border-orb-hairline px-4 py-3.5 lg:px-7">
         <p className="orb-small text-orb-secondary">Emails sent by actions, like the price guide, use the same sender. Change them in Actions.</p>
       </div>
     </div>
