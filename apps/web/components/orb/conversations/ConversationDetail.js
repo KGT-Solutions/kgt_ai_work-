@@ -1,4 +1,4 @@
-import { Pill, Button, OrbMark, IconFile, IconCalendar, IconUser, IconFlag, IconSpark, IconLock } from '..';
+import { Pill, Button, OrbMark, MobileIcon, IconFile, IconCalendar, IconUser, IconFlag, IconSpark, IconLock } from '..';
 
 // Right pane: the selected conversation. props: convo { name, pills, meta, summary,
 // summaryMeta, messages, footer }
@@ -41,25 +41,36 @@ function Message({ m, onCorrect }) {
   );
 }
 
-export default function ConversationDetail({ convo, className = '' }) {
+export default function ConversationDetail({ convo, className = '', onBack }) {
   if (!convo) return null;
   return (
     <div className={`flex flex-col ${className}`}>
-      <div className="flex items-start gap-3 border-b border-orb-hairline px-6 py-4">
+      <div className="flex items-start gap-3 border-b border-orb-hairline px-4 py-4 lg:px-6">
+        {/* Back — mobile only (this is the full-screen detail page, 6A.2). */}
+        {onBack && (
+          <button type="button" onClick={onBack} aria-label="Back" className="-ml-1 flex size-9 shrink-0 items-center justify-center rounded-lg text-orb-ink hover:bg-orb-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink lg:hidden">
+            <MobileIcon name="back" size={22} />
+          </button>
+        )}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="orb-card-title text-orb-ink">{convo.name}</span>
             {convo.pills?.map((p, i) => <Pill key={i} tone={p.tone}>{p.label}</Pill>)}
           </div>
           <p className="mt-1 orb-small text-orb-secondary">{convo.meta}</p>
+          {/* Mobile: the two actions move below as a full-width row. */}
+          <div className="mt-3 grid grid-cols-2 gap-2 lg:hidden">
+            <Button size="onbBack">Open lead</Button>
+            <Button size="onbBack">Open ticket</Button>
+          </div>
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className="hidden shrink-0 gap-2 lg:flex">
           <Button>Open lead</Button>
           <Button>Open ticket</Button>
         </div>
       </div>
 
-      <div className="orb-scrollbar flex-1 overflow-y-auto px-6 py-5">
+      <div className="orb-scrollbar flex-1 overflow-y-auto px-4 py-5 lg:px-6">
         {convo.summary && (
           <div className="mb-5 rounded-xl bg-orb-subtle px-4 py-3">
             <p className="flex items-center gap-1.5 orb-small-strong text-orb-ink"><IconSpark size={14} /> AI summary <span className="orb-small text-orb-secondary">· {convo.summaryMeta}</span></p>
@@ -72,7 +83,7 @@ export default function ConversationDetail({ convo, className = '' }) {
       </div>
 
       {convo.footer && (
-        <div className="flex items-center gap-2 border-t border-orb-hairline px-6 py-3.5">
+        <div className="flex items-center gap-2 border-t border-orb-hairline px-4 py-3.5 lg:px-6">
           <span className="text-orb-tertiary"><IconLock size={14} /></span>
           <span className="orb-small text-orb-secondary">{convo.footer}</span>
         </div>

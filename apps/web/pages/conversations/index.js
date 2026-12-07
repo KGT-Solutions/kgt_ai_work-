@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Head from 'next/head';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
-import { Chip, Select, Segmented } from '../../components/orb';
+import { Chip, Select, Segmented, cx } from '../../components/orb';
 import { ConversationList, ConversationDetail, RealConversations } from '../../components/orb/conversations';
 
 const BOT_OPTIONS = [{ value: 'all', label: 'All bots' }, { value: 'support', label: 'Support' }, { value: 'sales', label: 'Sales' }];
@@ -56,6 +56,7 @@ export default function ConversationsPage() {
   const [branch, setBranch] = useState('all');
   const [botFilter, setBotFilter] = useState('all'); // real mode — the one API-backed filter
   const [selected, setSelected] = useState(DATA.list[0].id);
+  const [openId, setOpenId] = useState(null); // mobile: null = list view, else the open conversation
 
   return (
     <>
@@ -79,25 +80,29 @@ export default function ConversationsPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0">
             {DATA.tabs.map((t) => (
-              <Chip key={t.key} selected={tab === t.key} count={t.count} onClick={() => setTab(t.key)}>{t.label}</Chip>
+              <Chip key={t.key} selected={tab === t.key} count={t.count} onClick={() => setTab(t.key)} className="shrink-0">{t.label}</Chip>
             ))}
           </div>
 
           {mode === 'real' ? (
             <RealConversations botType={botFilter} />
           ) : (
-            <div className="grid min-h-[560px] grid-cols-1 overflow-hidden rounded-2xl border border-orb-hairline bg-orb-white lg:h-[calc(100vh-232px)] lg:grid-cols-[380px_1fr]">
+            // Desktop: two-pane card. Mobile (6A → 6A.2): the list is a full screen;
+            // tapping a conversation opens the detail full-screen with Back.
+            <div className="lg:grid lg:h-[calc(100vh-232px)] lg:grid-cols-[380px_1fr] lg:overflow-hidden lg:rounded-2xl lg:border lg:border-orb-hairline lg:bg-orb-white">
               <ConversationList
                 header={DATA.listHeader}
                 items={DATA.list}
                 selectedId={selected}
-                onSelect={setSelected}
+                onSelect={(id) => { setSelected(id); setOpenId(id); }}
                 footerNote={DATA.listFooter}
-                className="border-b border-orb-hairline lg:border-b-0 lg:border-r"
+                className={cx('lg:border-r lg:border-orb-hairline', openId ? 'hidden lg:flex' : 'flex')}
               />
-              <ConversationDetail convo={DATA.detail} />
+              <div className={cx('lg:block', openId ? 'block' : 'hidden lg:block')}>
+                <ConversationDetail convo={DATA.detail} onBack={() => setOpenId(null)} className="lg:h-full" />
+              </div>
             </div>
           )}
       </div>
