@@ -25,7 +25,7 @@ const TAB_IDS = TABS.map((t) => t.value);
 //   ?tab=documents&mode=write&question=…   (Improvements → Edit → Text: seeded Write editor)
 //   ?tab=documents&mode=upload             (Improvements → Edit → Upload: upload zone)
 //   ?tab=documents&doc=<id>                (a transcript's "Answered from" link)
-//   ?tab=improvements&session=<id>         (low-confidence alert email: session drawer open)
+//   ?tab=improvements&session=<id>         (Improvements tab with a conversation drawer open)
 export default function DocumentsPage() {
   const { ws } = useSession();
   const router = useRouter();

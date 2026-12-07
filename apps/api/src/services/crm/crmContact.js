@@ -41,7 +41,7 @@ async function syncTicketToCrm({ tenant, ticket }, deps = {}) {
     const ctx = { tenant, ticket, integration, lead, extra, fieldMapping, prisma, deps };
 
     if (integration.provider === 'HUBSPOT') return await mirrorHubspot(ctx);
-    return await mirrorZoho(ctx); // ZOHO (default) upserts to its Leads module
+    return await mirrorZoho(ctx); // ZOHO (default) upserts to its Contacts module
   } catch (err) {
     logger.error(`[crm] ticket ${ticket && ticket.id} contact mirror FAILED (tenant ${tenant && (tenant.slug || tenant.id)}): ${err.message}`);
     return { synced: false, error: err.message };
@@ -67,12 +67,16 @@ async function mirrorHubspot({ tenant, ticket, integration, lead, extra, fieldMa
 
 async function mirrorZoho({ tenant, ticket, integration, lead, extra, fieldMapping, prisma, deps }) {
   const { getAccessToken } = require('./zohoAuth');
-  const { upsertLeadRecord, leadFields, duplicateCheckFields } = require('./zohoSync');
+  const { upsertContactRecord, contactFields, duplicateCheckFields } = require('./zohoSync');
   const fetchImpl = deps.fetchImpl || fetch;
   const now = deps.now || Date.now();
   const { accessToken, apiDomain } = await (deps.getToken || getAccessToken)({ integration, prisma, fetchImpl, now });
-  const fields = leadFields({ lead, fieldMapping, extra });
-  const { crmRecordId, created } = await upsertLeadRecord({
+  // Zoho's Contacts module, NOT its Leads pipeline. This mirrors the HubSpot path
+  // above (a Contact, no lead lifecycle stage) and honours this module's contract:
+  // a ticket stays a ticket, the visitor is only added to the CRM. Upserting to
+  // /Leads would drop a support visitor into sales — the bug this fixed.
+  const fields = contactFields({ lead, fieldMapping, extra });
+  const { crmRecordId, created } = await upsertContactRecord({
     apiDomain, token: accessToken, fields, duplicateCheck: duplicateCheckFields(fieldMapping, extra), fetchImpl
   });
   logger.info(`[crm] ticket ${ticket.id} ${created ? 'created' : 'updated'} Zoho contact ${crmRecordId} (tenant ${tenant.slug || tenant.id})`);

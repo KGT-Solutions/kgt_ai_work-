@@ -221,23 +221,15 @@ describe('claiming a conversation before summarizing it', () => {
 });
 
 describe('team alerts', () => {
-  test('needsAttention: handoffs and answers below 25%, never off-topic redirects', () => {
+  test('needsAttention: only a handoff — never an answer or an off-topic redirect', () => {
     assert.equal(needsAttention({ handoff: true }), 'handoff');
-    assert.equal(needsAttention({ confidence: 0.24 }), 'low_confidence');
-    assert.equal(needsAttention({ confidence: 0.25 }), null);
-    // Ordinary, correct answers score 33-50% (engine/confidence.js): no alert.
-    for (const c of [0.33, 0.44, 0.5]) assert.equal(needsAttention({ confidence: c, answered: true }), null);
+    // An answer is never alerted, whatever it scored: a weak answer is reviewable
+    // in Improvements/Conversations, and under the 40% answer gate a sub-gate
+    // reply is a handoff, not an answer, so there is no "low-confidence answer".
+    for (const c of [0.1, 0.24, 0.33, 0.5]) assert.equal(needsAttention({ confidence: c, answered: true }), null);
     assert.equal(needsAttention({ confidence: undefined }), null); // greetings and actions carry no score
+    assert.equal(needsAttention({ handoff: true, offTopic: true }), null); // off-topic wins over a handoff flag
     assert.equal(needsAttention({ confidence: 0.1, offTopic: true }), null);
-  });
-
-  test('LOW_CONFIDENCE_ALERT_BELOW moves the threshold', () => {
-    process.env.LOW_CONFIDENCE_ALERT_BELOW = '0.7';
-    try {
-      assert.equal(needsAttention({ confidence: 0.6 }), 'low_confidence');
-    } finally {
-      delete process.env.LOW_CONFIDENCE_ALERT_BELOW;
-    }
   });
 
   test('parseTeamEmail: up to 5 valid addresses, lower-cased and de-duplicated; empty clears', () => {
@@ -254,15 +246,15 @@ describe('team alerts', () => {
     assert.deepEqual(await teamRecipients({ id: TENANT.id }), ['owner@acme.test']);
   });
 
-  test('a low-confidence answer sends one alert with the percentage; the same conversation is then throttled', async () => {
+  test('a handoff sends one alert (visitor text HTML-escaped); the same conversation is then throttled', async () => {
     const s = addSession();
     addTurn(s.id, 'Do you ship to <Mars>?', 'Possibly.');
-    const args = { tenant: TENANT, botType: 'sales', sessionId: s.id, query: 'Do you ship to <Mars>?', result: { confidence: 0.12 } };
+    const args = { tenant: TENANT, botType: 'sales', sessionId: s.id, query: 'Do you ship to <Mars>?', result: { handoff: true, confidence: 0.12 } };
     const first = await notifyIfNeedsAttention(args);
     assert.equal(first.sent, true);
     const mail = sendMailMock.mock.calls[0].arguments[0];
     assert.deepEqual(mail.to, ['team@acme.test']);
-    assert.match(mail.subject, /Sales bot gave a low-confidence answer \(12%\)/);
+    assert.match(mail.subject, /Sales bot handed a visitor to your team/);
     assert.match(mail.html, /&lt;Mars&gt;/);
     assert.doesNotMatch(mail.html, /<Mars>/);
     assert.equal((await notifyIfNeedsAttention(args)).reason, 'session-cooldown');

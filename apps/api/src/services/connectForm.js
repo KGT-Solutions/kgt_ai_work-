@@ -35,9 +35,9 @@ const FORM_DEFS = {
  * directly" address: the visitor's confirmation goes from the tenant's own mail
  * (SMTP/OAuth), and the team alert from the KGT platform mailbox with the
  * visitor as Reply-To (services/teamAlerts.js send()).
- * @param {{ botType: string, tenant: object }} params
+ * @param {{ botType: string }} params
  */
-function buildConnectForm({ botType, tenant }) {
+function buildConnectForm({ botType }) {
   const def = FORM_DEFS[botType] || FORM_DEFS.support;
   return {
     kind: def.kind,
@@ -108,6 +108,25 @@ async function verifiedSessionId(tenant, sessionId, botType) {
 }
 
 /**
+ * Whether the visitor actually typed something in this conversation. The form
+ * endpoint is public and takes any address, so the visitor confirmation (sent
+ * from the tenant's own mailbox) only goes out when the submission comes from
+ * a real chat: a verified session with at least one visitor turn. A script
+ * that posts the form cold still gets its record saved and the team alerted,
+ * but mails no stranger. Errors count as "no": the safe side for a mail trigger.
+ */
+async function hasVisitorTurn(sessionId) {
+  if (!sessionId) return false;
+  try {
+    const rows = await prisma.chatMessage.findMany({ where: { sessionId, role: 'user' }, take: 1, select: { id: true } });
+    return rows.length > 0;
+  } catch (err) {
+    logger.warn(`[connectForm] visitor-turn check failed (session ${sessionId}): ${err.message}`);
+    return false;
+  }
+}
+
+/**
  * @param {{ tenant: object, body: object, sandbox?: boolean }} params
  * @returns {Promise<{ ok: true, kind: 'consultancy'|'ticket', sandbox: boolean }>}
  */
@@ -120,10 +139,16 @@ async function submitConnectForm({ tenant, body, sandbox = false }) {
 
   try {
     const sessionId = await verifiedSessionId(tenant, form.sessionId, form.botType);
+    const mayConfirm = await hasVisitorTurn(sessionId);
+    if (!mayConfirm) {
+      logger.warn(`[connectForm] ${kind} saved WITHOUT a visitor confirmation (tenant ${tenant.slug || tenant.id}): ` +
+        'no verified conversation with a visitor message, so the address is not emailed');
+    }
     if (form.botType === 'sales') {
       await captureLead({
         tenant, botType: 'sales', sessionId, email: form.email,
-        name: form.name, phone: form.phone, message: form.message, source: 'consultancy_form'
+        name: form.name, phone: form.phone, message: form.message, source: 'consultancy_form',
+        confirm: mayConfirm
       });
     } else {
       const ticket = await fileSupportTicket({
@@ -131,20 +156,32 @@ async function submitConnectForm({ tenant, body, sandbox = false }) {
         // The chat that led to the form, so whoever picks the ticket up has the context.
         ctx: { tenantId: tenant.id, sessionId, sandbox: false, recentTurns: await recentTurnsFor(tenant.id, sessionId) },
         query: form.message, kind: 'support_form', contactEmail: form.email,
-        visitorName: form.name, contactPhone: form.phone, source: 'support_form',
-        contactNotified: true // the confirmation + alert below; a later chat email won't repeat them
+        visitorName: form.name, contactPhone: form.phone, source: 'support_form'
       });
       // fileSupportTicket swallows its own DB errors and returns null; with a
       // tenant and no sandbox, null means the write failed — surface it so the
-      // visitor isn't told "submitted" when nothing was saved.
+      // visitor isn't told "submitted" when nothing was saved. A double click or
+      // two tabs don't fail here: the partial unique index makes the second
+      // submission adopt the first ticket (engine/ticketing.js).
       if (!ticket) throw new ConnectFormError('Could not raise your ticket — please try again.', 500);
+      // Fire the confirmation, team alert and CRM push exactly once per ticket,
+      // claimed atomically through contactNotifiedAt — the same guard
+      // services/leads.js ensureSupportContact uses. Two submissions that
+      // adopted the same ticket, a later email left in the chat, or two API
+      // replicas racing all get count 0 here and send nothing; claiming it also
+      // stops a later chat email repeating them.
+      const claimed = await prisma.supportTicket.updateMany({
+        where: { id: ticket.id, contactNotifiedAt: null }, data: { contactNotifiedAt: new Date() }
+      });
+      if (claimed.count === 0) return { ok: true, kind, sandbox: false };
       // Mirror the sales path (captureLead already alerts + confirms): tell the
       // team (hourly-capped in teamAlerts.js), and send the visitor the support
-      // "request registered" email — at most one per address per cooldown
-      // window, so the form can't flood a stranger's inbox. Both
-      // fire-and-forget and never throw into the response.
+      // "request registered" email — only from a real conversation (above), at
+      // most one per address per cooldown window and within the tenant's daily
+      // cap (services/leads.js), so the form can't flood a stranger's inbox.
+      // Both fire-and-forget and never throw into the response.
       notifyTicketFiled({ tenant, ticket, botType: 'support' });
-      confirmTicketContact({ tenant, ticket, email: form.email, sessionId });
+      if (mayConfirm) confirmTicketContact({ tenant, ticket, email: form.email, sessionId });
       // Also add the visitor to the tenant's CRM as a contact (no Lead row —
       // the ticket stays a ticket). Fire-and-forget; a CRM problem never throws.
       syncTicketToCrm({ tenant, ticket });

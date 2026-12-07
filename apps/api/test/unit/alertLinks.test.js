@@ -9,7 +9,7 @@ describe('alert email dashboard links', () => {
   const saved = process.env.DASHBOARD_URL;
   afterEach(() => { if (saved === undefined) delete process.env.DASHBOARD_URL; else process.env.DASHBOARD_URL = saved; });
 
-  test('low-confidence alert → Knowledge › Improvements with the session open', () => {
+  test('improvements deep-link → Knowledge › Improvements with the session open', () => {
     process.env.DASHBOARD_URL = 'https://app.kgt.test/';
     assert.equal(dashboardLink('improvements', 'sess-1'), 'https://app.kgt.test/dashboard/documents?tab=improvements&session=sess-1');
     assert.equal(dashboardLink('improvements'), 'https://app.kgt.test/dashboard/documents?tab=improvements');

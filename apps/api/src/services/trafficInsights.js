@@ -11,6 +11,26 @@ const { DAY_KEYS, hasBusinessHours, getEscalationSettings } = require('./escalat
 
 const ALLOWED_DAYS = [7, 30];
 const BOTS = ['sales', 'support'];
+// The Overview card re-fetches this on every dashboard load, refresh and tab
+// switch, and both the 7- and 30-day views are reached from the same screen —
+// each an uncached pair of 30-day GROUP BY scans over ChatMessage ⋈ ChatSession
+// (the busiest table in the schema). A weekday × hour heatmap of the last week
+// or month doesn't change meaningfully minute to minute, so a short per-tenant
+// cache collapses that repeat work with no visible staleness. In-process and
+// per-replica (mirroring the themeCache idiom in services/branding.js) — there
+// is no cheap cross-replica invalidation hook here since every chat turn writes
+// a ChatMessage, so the TTL alone bounds staleness, independently on each
+// replica. Keyed by every input to getTraffic (tenant, window, bot, fallback
+// zone); the resolved timezone and business hours fold into the payload, so a
+// settings change shows after at most one TTL.
+const TRAFFIC_CACHE_TTL_MS = 10 * 60 * 1000;
+const TRAFFIC_CACHE_MAX = 5000; // tenant/variant entries; the oldest goes first
+const trafficCache = new Map(); // key -> { at, value }
+
+/** Empty this process's traffic cache (tests). */
+function clearTrafficCache() {
+  trafficCache.clear();
+}
 // Below this many questions a "busiest hour" is noise, so the card shows an
 // empty state instead of a pattern.
 const MIN_QUESTIONS = 20;
@@ -127,8 +147,24 @@ function buildTraffic(rows, { days, bot = null, timezone, visitors = 0, escalati
 // counts again; a manual pause is still a real visitor and counts.
 const NOT_SPAM = Prisma.sql`AND NOT (s."pausedAt" IS NOT NULL AND s."pauseReason" = 'spam')`;
 
-/** The traffic payload for one tenant. `tz` is the browser's fallback zone. */
-async function getTraffic(tenantId, { days = 30, bot = null, tz = null, prisma = defaultPrisma } = {}) {
+/**
+ * The traffic payload for one tenant. `tz` is the browser's fallback zone.
+ * Cached per tenant/variant for TRAFFIC_CACHE_TTL_MS (above); `clock` is
+ * injectable so tests can drive expiry.
+ */
+async function getTraffic(tenantId, { days = 30, bot = null, tz = null, prisma = defaultPrisma, clock = Date.now } = {}) {
+  const key = `${tenantId}\u0000${days}\u0000${bot || ''}\u0000${tz || ''}`;
+  const hit = trafficCache.get(key);
+  if (hit && clock() - hit.at < TRAFFIC_CACHE_TTL_MS) return hit.value;
+
+  const value = await computeTraffic(tenantId, { days, bot, tz, prisma });
+  if (trafficCache.size >= TRAFFIC_CACHE_MAX && !trafficCache.has(key)) trafficCache.delete(trafficCache.keys().next().value);
+  trafficCache.set(key, { at: clock(), value });
+  return value;
+}
+
+/** The uncached traffic payload — the two aggregate scans and shaping. */
+async function computeTraffic(tenantId, { days = 30, bot = null, tz = null, prisma = defaultPrisma } = {}) {
   const escalation = await getEscalationSettings(tenantId, { prisma });
   // Business hours with no timezone are UTC (Escalation settings: "leave blank
   // for UTC", and handoffs read them so). The grid must sit in the same zone
@@ -157,4 +193,4 @@ async function getTraffic(tenantId, { days = 30, bot = null, tz = null, prisma =
   return buildTraffic(rows, { days, bot, timezone, visitors: totals[0]?.visitors || 0, escalation });
 }
 
-module.exports = { getTraffic, buildTraffic, parseTrafficQuery, resolveTimezone, isOpenHour, MIN_QUESTIONS };
+module.exports = { getTraffic, buildTraffic, parseTrafficQuery, resolveTimezone, isOpenHour, MIN_QUESTIONS, clearTrafficCache, TRAFFIC_CACHE_TTL_MS };

@@ -514,9 +514,8 @@ sequenceDiagram
 | `unanswered` | below the confidence threshold | yes |
 | `outage` | every LLM provider failed | whatever it was |
 
-**Team alerts.** Beyond lead capture, the team is alerted when a reply lands
-below `LOW_CONFIDENCE_ALERT_BELOW` (25% by default) or the bot hands a visitor
-to a person. The widget is public, so these are throttled: one per conversation
+**Team alerts.** Beyond lead capture, the team is alerted when the bot hands a
+visitor to a person. The widget is public, so these are throttled: one per conversation
 per `ALERT_SESSION_COOLDOWN_MIN` (30 min) and at most
 `ALERT_TENANT_MAX_PER_HOUR` (20) per tenant, lead alerts included in the same
 cap. A throttled alert is logged, not lost — the conversation is in the
@@ -541,6 +540,16 @@ dashboard's Sessions view and the handoff is already a ticket.
 - **One confirmation per address per tenant per day** in production
   (`LEAD_CONFIRMATION_COOLDOWN_HOURS`, 24 h default; off outside production so
   developers testing with their own address always get the mail).
+- **At most 200 confirmations per tenant per rolling 24 h**, across all
+  addresses (`VISITOR_CONFIRMATION_DAILY_MAX`, 0 = off), so rotating addresses
+  can't turn the tenant's mailbox into a mail cannon. Over the cap the record
+  is still saved and the team alerted; only the visitor email is skipped.
+- **The connect form mails only from a real conversation**: a verified session
+  of this tenant and bot with at least one visitor message. A form posted cold
+  (no session, a foreign or unknown one, or a chat where the visitor never
+  typed) still saves the lead/ticket and alerts the team, but emails no one.
+  `/form` also runs the tenant's per-device guardrail, sharing `/chat`'s bucket
+  (keyed on browserId + IP, never the visitor-typed phone).
 - **Both sides are emailed.** The visitor gets the confirmation above; the
   tenant's own team gets an alert so someone can follow up while the visitor is
   still around (`services/teamAlerts.js`). Alerts go to the tenant's configured

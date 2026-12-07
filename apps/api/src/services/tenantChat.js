@@ -5,7 +5,7 @@ const { decideFormOffer } = require('../engine/formGate');
 const { hasBuyingIntent } = require('../engine/salesIntent');
 const { resolveLanguage } = require('../engine/language');
 const { matchCatalogProducts } = require('./catalogIngest');
-const { isProductListingIntent, isProductFollowUp } = require('./shared/productMatch');
+const { productIntent, isProductFollowUp } = require('./shared/productMatch');
 const { store, keys } = require('../lib/sharedStore');
 const { createTenantSupportProfile, createTenantSalesProfile } = require('../domains/tenantProfile');
 const { createIpRateLimiter } = require('../utils/ipRateLimit');
@@ -46,10 +46,6 @@ const PRODUCT_CONTEXT_TTL_MS = 30 * 60 * 1000;
 // running count of on-topic misses and the "already auto-offered" flag. Long
 // enough to span one conversation, short enough to forget an abandoned one.
 const FORM_GATE_TTL_MS = 6 * 60 * 60 * 1000;
-// "Do you have Pranaa?", "is the 2 kg tub available?": the visitor is asking
-// whether a product exists, so catalog cards ARE the answer even when the
-// documents had nothing (see the knowledge-gap rule before correctedScope).
-const PRODUCT_AVAILABILITY = /\b(?:do|does)\s+(?:you|it|they)\s+(?:have|sell|stock|carry|offer)\b|\b(?:available|in stock|buy|price of|show me|recommend)\b/i;
 
 // Per tenant, not per IP: bounds each tenant's LLM spend however many
 // visitors its widget has. The limiter keys by any string.
@@ -356,7 +352,11 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // handoff), replace that rejection with a short catalog lead-in; the cards
   // carry the detail. Done before the message is stored so the transcript
   // matches what the visitor saw.
-  const wantsCatalog = isProductListingIntent(effectiveQuery);
+  // One product-intent read for the turn, English or Hindi (shared/productMatch.js):
+  // 'listing' tops the cards up from the catalog; 'named' or 'listing' keeps
+  // cards under a gap/partial answer (below).
+  const intent = productIntent(effectiveQuery);
+  const wantsCatalog = intent === 'listing';
   const productKey = keys.productContext(tenant.id, session.id);
   let products = [];
   if (!reply.handoff && !reply.awaitingContact) {
@@ -387,7 +387,7 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // for what it was built for: an off-topic/low-score dismissal of a product
   // query, or a visitor asking to see or buy products.
   const knowledgeGap = missReason === 'no_answer' && !offTopic;
-  const asksForProducts = wantsCatalog || PRODUCT_AVAILABILITY.test(effectiveQuery || '');
+  const asksForProducts = intent !== null;
   if (knowledgeGap && !asksForProducts && !answered) products = [];
   // Same for a partial answer: cards under "I can't confirm it's safe in
   // pregnancy" read as a pitch. Kept when the visitor asked about products.
@@ -469,7 +469,7 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // the chat no longer reads emails out of the conversation text. This call now
   // just re-schedules the summaries of any lead already saved for this session.
   if (!sandbox) await trackLeadActivity({ tenant, botType, sessionId: session.id, alertTeam, query: effectiveQuery });
-  // A handoff or an answer below 25% confidence: tell the team now (throttled; not awaited).
+  // A handoff to a person: tell the team now (throttled; not awaited).
   // A query we answered from the catalog instead is not a miss, so don't alert on it.
   if (alertTeam && !correctedScope) notifyIfNeedsAttention({ tenant, botType, sessionId: session.id, query: effectiveQuery, result });
 
@@ -519,7 +519,7 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // only way a visitor gives their details; the form submission
   // (services/connectForm.js) creates the record.
   const form = reply.awaitingContact
-    ? buildConnectForm({ botType, tenant })
+    ? buildConnectForm({ botType })
     : undefined;
 
   // The dashboard's test chat shows "Answered from" under each reply; the

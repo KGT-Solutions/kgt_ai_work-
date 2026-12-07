@@ -21,8 +21,7 @@ function imageLinks(tenantId, message) {
 // Alert emails to the TENANT'S OWN team, so someone can follow up while the
 // visitor is still around:
 //   - lead captured: a visitor left their email in a chat (services/leads.js);
-//   - needs attention: a reply was below LOW_CONFIDENCE_ALERT_BELOW (25% by
-//     default), or the bot handed the visitor off to a person
+//   - needs attention: the bot handed the visitor off to a person
 //     (services/tenantChat.js).
 // Recipients: Tenant.teamEmail, else the signup email, else the tenant's
 // dashboard users. Visitor-typed text goes only to these addresses, which the
@@ -43,10 +42,6 @@ const numberEnv = (name, fallback) => {
   return env(name) !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
 };
 
-// 25%: engine/confidence.js puts one solid document match around 0.5 and
-// ordinary, correct answers at 0.33-0.50, so a higher cut-off flags good
-// answers. Below 0.25 the match is genuinely weak.
-const lowConfidenceBelow = () => numberEnv('LOW_CONFIDENCE_ALERT_BELOW', 0.25);
 const sessionCooldownMs = () => numberEnv('ALERT_SESSION_COOLDOWN_MIN', 30) * 60 * 1000;
 const tenantMaxPerHour = () => numberEnv('ALERT_TENANT_MAX_PER_HOUR', 20);
 const alertsEnabled = () => env('TEAM_ALERTS_ENABLED').toLowerCase() !== 'false';
@@ -252,15 +247,15 @@ async function notifyLeadCaptured({ tenant, lead, summary = null }) {
 }
 
 /**
- * Whether a turn needs a person's attention: a handoff, or a reply whose
- * confidence is known and below LOW_CONFIDENCE_ALERT_BELOW. Off-topic
- * redirects ("what's the capital of France?") are not.
+ * Whether a turn needs a person's attention: the bot handed the visitor off to
+ * a person. Off-topic redirects ("what's the capital of France?") are not, and
+ * neither is an ordinary answer — a reply that scored low but still answered is
+ * reviewable in Improvements and Conversations, not emailed. (A below-the-gate
+ * reply never reaches here as an answer: the gate turns it into a handoff.)
  */
 function needsAttention(result) {
   if (!result || result.offTopic) return null;
   if (result.handoff) return 'handoff';
-  const c = result.confidence;
-  if (typeof c === 'number' && c < lowConfidenceBelow()) return 'low_confidence';
   return null;
 }
 
@@ -288,23 +283,21 @@ async function notifyIfNeedsAttention({ tenant, botType, sessionId, query, resul
     await markSessionAlerted(tenant.id, sessionId);
 
     const bot = BOT_LABEL[botType] || 'Support';
+    // The confidence behind the handoff, shown for context (how weak the match was).
     const pct = typeof result.confidence === 'number' ? `${Math.round(result.confidence * 100)}%` : 'n/a';
-    const handoff = reason === 'handoff';
     const mail = alertEmail({
       tenant,
-      subject: handoff ? `${bot} bot handed a visitor to your team` : `${bot} bot gave a low-confidence answer (${pct})`,
-      heading: handoff ? 'A visitor needs a person' : 'An answer may need checking',
+      subject: `${bot} bot handed a visitor to your team`,
+      heading: 'A visitor needs a person',
       // No "filed as a ticket" claim: only a support visitor with someone to get
       // back to becomes a ticket (services/recordStream.js); a miss is in Improvements.
-      intro: handoff
-        ? `Your ${bot} bot couldn't help with this and offered a follow-up from your team.`
-        : `Your ${bot} bot answered with ${pct} matching confidence. The visitor may not have got what they needed.`,
+      intro: `Your ${bot} bot couldn't help with this and offered a follow-up from your team.`,
       rows: [['Question', clip(query, 300)], ['Bot', bot], ['Confidence', pct], ['Session', sessionId], ['Time', new Date(now).toUTCString()]],
       transcript: await recentTranscript(tenant.id, sessionId),
-      view: handoff ? 'sessions' : 'improvements',
+      view: 'sessions',
       sessionId
     });
-    return await send({ tenant, kind: handoff ? 'handoff alert' : 'low-confidence alert', mail, now });
+    return await send({ tenant, kind: 'handoff alert', mail, now });
   } catch (err) {
     logger.error(`[alerts] ERROR: needs-attention alert FAILED (session ${sessionId}, tenant ${tenant.id}): ${err.stack || err.message}`);
     return { sent: false, reason: 'exception' };
@@ -384,6 +377,5 @@ module.exports = {
   needsAttention,
   teamRecipients,
   parseTeamEmail,
-  resetAlertThrottle,
-  lowConfidenceBelow
+  resetAlertThrottle
 };

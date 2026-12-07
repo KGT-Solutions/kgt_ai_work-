@@ -155,7 +155,7 @@ export default function ImprovementsPanel({ ws, openId = null, onOpenChange }) {
     }
   };
 
-  const below = data?.below ?? 0.25;
+  const below = data?.below ?? 0.4;
   const close = useCallback(() => onOpenChange?.(null), [onOpenChange]);
 
   return (

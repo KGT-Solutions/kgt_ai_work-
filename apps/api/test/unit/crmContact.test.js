@@ -59,7 +59,7 @@ test('HubSpot: an existing contact is updated, not duplicated', async () => {
   assert.deepEqual(out, { synced: true, crmRecordId: '42', created: false });
 });
 
-test('Zoho: one upsert to Leads, deduped on email and phone', async () => {
+test('Zoho: one upsert to Contacts (not the sales Leads pipeline), deduped on email and phone', async () => {
   const zoho = fakeServer(() => ({ json: { data: [{ code: 'SUCCESS', action: 'insert', details: { id: '7001' } }] } }));
   const out = await syncTicketToCrm({ tenant, ticket }, {
     prisma: prismaWith({ provider: 'ZOHO', isEnabled: true, fieldMapping: {} }), fetchImpl: zoho.fetchImpl, getToken
@@ -67,7 +67,10 @@ test('Zoho: one upsert to Leads, deduped on email and phone', async () => {
   assert.deepEqual(out, { synced: true, crmRecordId: '7001', created: true });
   assert.equal(zoho.calls.length, 1);
   const [call] = zoho.calls;
-  assert.match(call.url, /^https:\/\/zoho\.test\/crm\/v\d+\/Leads\/upsert$/);
+  // Contacts, never Leads: a support visitor must not land in the sales pipeline
+  // (crmContact.js's contract, and symmetric with the HubSpot Contacts path above).
+  assert.match(call.url, /^https:\/\/zoho\.test\/crm\/v\d+\/Contacts\/upsert$/);
+  assert.doesNotMatch(call.url, /\/Leads\//);
   assert.equal(call.headers.authorization, 'Zoho-oauthtoken tok');
   const [row] = call.body.data;
   assert.equal(row.Email, 'pat@example.com');

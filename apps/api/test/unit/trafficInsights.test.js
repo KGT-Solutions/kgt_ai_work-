@@ -4,7 +4,10 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 
 process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://u:p@localhost:5432/db?schema=public';
-const { buildTraffic, parseTrafficQuery, resolveTimezone, isOpenHour, MIN_QUESTIONS } = require('../../src/services/trafficInsights');
+const {
+  buildTraffic, parseTrafficQuery, resolveTimezone, isOpenHour, MIN_QUESTIONS,
+  getTraffic, clearTrafficCache, TRAFFIC_CACHE_TTL_MS
+} = require('../../src/services/trafficInsights');
 
 const opts = { days: 30, timezone: 'Asia/Kolkata', visitors: 9 };
 
@@ -79,5 +82,66 @@ describe('trafficInsights', () => {
   test('malformed rows are ignored, never thrown on', () => {
     const t = buildTraffic([{ dow: 9, hour: 3, questions: 99 }, { dow: 1, hour: 30, questions: 99 }], opts);
     assert.equal(t.totals.questions, 0);
+  });
+});
+
+describe('trafficInsights: getTraffic caching', () => {
+  // A stub that counts every DB round-trip: getTraffic fires two $queryRaw (the
+  // heatmap scan + the distinct-visitor count) plus one escalation lookup per
+  // uncached call, so each real computation costs 3 hits.
+  const stubPrisma = (counter) => ({
+    tenantEscalationSettings: { findUnique: async () => { counter.n++; return null; } },
+    $queryRaw: async () => { counter.n++; return []; }
+  });
+  const HITS = 3; // escalation + two aggregate scans
+
+  test('a repeat request inside the TTL is served from cache (no new DB hits)', async () => {
+    clearTrafficCache();
+    const counter = { n: 0 };
+    const prisma = stubPrisma(counter);
+    let now = 1_000_000;
+    const clock = () => now;
+
+    await getTraffic('t1', { days: 7, prisma, clock });
+    assert.equal(counter.n, HITS, 'first call hits the DB');
+    await getTraffic('t1', { days: 7, prisma, clock });
+    assert.equal(counter.n, HITS, 'second identical call is cached');
+
+    // A different variant (window / bot / zone) is a separate key.
+    await getTraffic('t1', { days: 30, prisma, clock });
+    assert.equal(counter.n, HITS * 2, 'a different window recomputes');
+    await getTraffic('t1', { days: 7, bot: 'sales', prisma, clock });
+    assert.equal(counter.n, HITS * 3, 'a bot filter is its own key');
+  });
+
+  test('an entry expires after the TTL, and clearTrafficCache drops it at once', async () => {
+    clearTrafficCache();
+    const counter = { n: 0 };
+    const prisma = stubPrisma(counter);
+    let now = 5_000_000;
+    const clock = () => now;
+
+    await getTraffic('t2', { days: 7, prisma, clock });
+    assert.equal(counter.n, HITS);
+    now += TRAFFIC_CACHE_TTL_MS - 1; // still inside the window
+    await getTraffic('t2', { days: 7, prisma, clock });
+    assert.equal(counter.n, HITS, 'just under the TTL: still cached');
+    now += 2; // now past it
+    await getTraffic('t2', { days: 7, prisma, clock });
+    assert.equal(counter.n, HITS * 2, 'past the TTL: recomputed');
+
+    clearTrafficCache();
+    await getTraffic('t2', { days: 7, prisma, clock });
+    assert.equal(counter.n, HITS * 3, 'clearTrafficCache forces a recompute');
+  });
+
+  test('one tenant\'s cached payload never answers another tenant', async () => {
+    clearTrafficCache();
+    const counter = { n: 0 };
+    const prisma = stubPrisma(counter);
+    const clock = () => 1;
+    await getTraffic('tenantA', { days: 7, prisma, clock });
+    await getTraffic('tenantB', { days: 7, prisma, clock });
+    assert.equal(counter.n, HITS * 2, 'each tenant computes independently');
   });
 });

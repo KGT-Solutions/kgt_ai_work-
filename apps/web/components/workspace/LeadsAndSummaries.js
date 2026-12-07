@@ -40,13 +40,12 @@ function AlertRecipients({ ws }) {
     }
   };
 
-  const pct = Math.round((settings.lowConfidenceBelow ?? 0.25) * 100);
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-[13px] sm:flex-row sm:items-center sm:justify-between">
       <p className="flex min-w-0 items-start gap-2 text-fg-3">
         <IconMail className="mt-0.5 h-4 w-4 shrink-0 text-brand-300" />
         <span className="min-w-0">
-          New leads, handoffs and answers under {pct}% confidence are emailed to{' '}
+          New leads and handoffs are emailed to{' '}
           <span className="text-fg-2">{settings.recipients.length ? settings.recipients.join(', ') : 'no one yet'}</span>
           {!settings.teamEmail && settings.recipients.length > 0 && <span> (your account email)</span>}.
         </span>

@@ -1,7 +1,7 @@
 const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { matchProducts, isProductListingIntent, isProductFollowUp } = require('../../src/services/shared/productMatch');
+const { matchProducts, isProductListingIntent, productIntent, isProductFollowUp } = require('../../src/services/shared/productMatch');
 const prisma = require('../../src/lib/prisma');
 const { matchCatalogProducts } = require('../../src/services/catalogIngest');
 
@@ -96,6 +96,57 @@ describe('productMatch: isProductListingIntent', () => {
   test('does not fire on non-catalog questions', () => {
     ["what's your refund policy?", 'do you have a privacy policy', 'how do I reset my password', 'where are you located']
       .forEach((q) => assert.ok(!isProductListingIntent(q), q));
+  });
+});
+
+describe('productMatch: productIntent (one detector, English + Hindi)', () => {
+  test('English: a specific product\'s existence / stock / price is "named"', () => {
+    ['do you have Pranaa?', 'is the 2 kg tub available?', 'does it come in stock',
+      'I want to buy the blue hoodie', "what's the price of the tub", 'show me the Pranaa', 'can you recommend one',
+      'is Pranaa available on Amazon?', 'is the hoodie available in blue?']
+      .forEach((q) => assert.equal(productIntent(q), 'named', q));
+  });
+
+  test('English: browse / "do you sell" is "listing" (drives the catalog top-up)', () => {
+    ['list products', 'show me your products', 'do you sell protein', 'browse the catalog']
+      .forEach((q) => assert.equal(productIntent(q), 'listing', q));
+  });
+
+  test('a named-product query never drives the listing top-up', () => {
+    ['do you have Pranaa?', 'do you have the blue hoodie', 'Pranaa milega?'].forEach((q) => {
+      assert.equal(productIntent(q), 'named', q);
+      assert.ok(!isProductListingIntent(q), q);
+    });
+  });
+
+  test('bare "available" about a person, place or time is NOT product intent', () => {
+    ['is your office available on weekends?', 'is someone available to talk?', 'are you available for a call?',
+      'is support available 24/7?', 'is a doctor available after 6pm?', 'is the team available between 9 and 5?',
+      'kya aap available ho?']
+      .forEach((q) => assert.equal(productIntent(q), null, q));
+  });
+
+  test('Hindi in Devanagari: same intents as English', () => {
+    ['क्या Pranaa उपलब्ध है?', 'Pranaa मिलेगा?', 'इसकी कीमत क्या है?', 'मुझे यह खरीदना है', 'क्या आपके पास Pranaa है?', 'Pranaa दिखाओ']
+      .forEach((q) => assert.equal(productIntent(q), 'named', q));
+    ['अपने सारे प्रोडक्ट दिखाओ', 'आप क्या बेचते हैं?', 'सभी उत्पाद की सूची']
+      .forEach((q) => assert.equal(productIntent(q), 'listing', q));
+  });
+
+  test('romanized Hindi: same intents as English', () => {
+    ['Pranaa milega?', 'kya Pranaa uplabdh hai', 'iski keemat kya hai', 'blue hoodie kitne ka hai',
+      'mujhe Pranaa kharidna hai', 'kya aapke paas Pranaa hai?', 'Pranaa dikhao']
+      .forEach((q) => assert.equal(productIntent(q), 'named', q));
+    ['aapke saare products dikhao', 'aap kya bechte ho?', 'sabhi courses batao']
+      .forEach((q) => assert.equal(productIntent(q), 'listing', q));
+  });
+
+  test('no intent on clearly non-product questions, in either language', () => {
+    // "do you have a privacy policy" still reads as 'named' via "do you have";
+    // harmless: nothing in the catalog matches it, so no cards exist to keep.
+    ['how do I reset my password', 'where are you located', "what's your refund policy?",
+      'can I speak to a human', 'mera password reset kaise karu', 'आपका ऑफिस कहाँ है?', '', null]
+      .forEach((q) => assert.equal(productIntent(q), null, String(q)));
   });
 });
 

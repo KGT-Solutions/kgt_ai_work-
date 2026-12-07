@@ -99,14 +99,17 @@ async function limitVisitor(req, res, next) {
 // continues once the window resets. The device is the WhatsApp phone, else the
 // widget browserId + IP, else the IP (services/guardrails.js deviceKey). A
 // tenant that set no maxMessages/windowSeconds has no per-device cap.
+async function deviceOverLimit(req, body) {
+  const g = req.guardrails;
+  if (!g?.maxMessages || !g?.windowSeconds) return false;
+  return isDeviceRateLimited({
+    tenantId: req.tenant.id, device: deviceKey({ body, ip: req.ip }), maxMessages: g.maxMessages, windowSeconds: g.windowSeconds
+  });
+}
+
 async function limitDevice(req, res, next) {
   const g = req.guardrails;
-  if (!g?.maxMessages || !g?.windowSeconds) return next();
-  const device = deviceKey({ body: req.body, ip: req.ip });
-  const over = await isDeviceRateLimited({
-    tenantId: req.tenant.id, device, maxMessages: g.maxMessages, windowSeconds: g.windowSeconds
-  });
-  if (!over) return next();
+  if (!await deviceOverLimit(req, req.body)) return next();
   // Echo the incoming sessionId so the widget keeps the same conversation.
   const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : null;
   return res.json({
@@ -120,8 +123,21 @@ router.post('/:slug/chat', limitVisitor, limitDevice, handleChat);
 // The in-chat connect form: "Book consultancy" (sales) / "Raise a ticket"
 // (support). body { botType, name?, email, phone?, message, sessionId? }.
 // req.actor is unset on the public widget route → a real visitor (not sandbox),
-// so this persists (services/connectForm.js). Rate-limited per visitor like /chat.
-router.post('/:slug/form', limitVisitor, async (req, res, next) => {
+// so this persists (services/connectForm.js). Rate-limited like /chat: the
+// visitor limit (20/min per tenant+IP /64) and the tenant's per-device
+// guardrail, sharing /chat's bucket so a submission spends one "message". The
+// visitor confirmation it can trigger is further gated in the service: only
+// from a conversation with a real visitor turn, once per address per cooldown,
+// and within the tenant's daily cap (services/leads.js).
+// The device is keyed on browserId + IP only: deviceKey treats a `phone` field
+// as a WhatsApp number, and the form's phone is whatever the submitter typed —
+// keying on it would hand out a fresh bucket per invented number.
+async function limitFormDevice(req, res, next) {
+  if (!await deviceOverLimit(req, { browserId: req.body?.browserId })) return next();
+  return res.status(429).json({ error: req.guardrails.limitMessage || DEFAULT_LIMIT_MESSAGE });
+}
+
+router.post('/:slug/form', limitVisitor, limitFormDevice, async (req, res, next) => {
   try {
     const out = await submitConnectForm({ tenant: req.tenant, body: req.body, sandbox: !!req.actor });
     res.json(out);
