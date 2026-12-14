@@ -41,8 +41,8 @@ export default function UsagePage() {
   return (
     <>
       <Head><title>Usage · Orb</title></Head>
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-7">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-4 lg:gap-7">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
               <h1 className="orb-page-title text-orb-ink">Usage</h1>
               <p className="mt-1 orb-body text-orb-secondary">What Orb cost to run, and what it saved you.</p>
@@ -50,15 +50,16 @@ export default function UsagePage() {
             <Select ariaLabel="Date range" value={range} options={DATA.rangeOptions} onChange={(e) => setRange(e.target.value)} />
           </div>
 
-          <div className="grid grid-cols-2 gap-7 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-7">
             {DATA.figures.map((f) => <UsageFigure key={f.title} {...f} />)}
           </div>
 
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-[612fr_480fr]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[612fr_480fr] lg:gap-7">
             <SpendByDayCard range={DATA.spendRange} data={DATA.spendByDay} />
-            <div className="flex flex-col gap-7">
-              <ReusedAnswersCard body={DATA.reusedBody} />
-              <PlanCard usedPct={DATA.plan.usedPct} usedLabel={DATA.plan.usedLabel} />
+            <div className="flex flex-col gap-4 lg:gap-7">
+              {/* Mobile: the Plan meter merges into this card; desktop: separate PlanCard below */}
+              <ReusedAnswersCard body={DATA.reusedBody} usedPct={DATA.plan.usedPct} usedLabel={DATA.plan.usedLabel} />
+              <PlanCard className="hidden lg:flex" usedPct={DATA.plan.usedPct} usedLabel={DATA.plan.usedLabel} />
             </div>
           </div>
 

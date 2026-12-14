@@ -13,7 +13,7 @@ export default function SpendByDayCard({ range, data = [] }) {
       className="self-stretch"
       bodyClassName="flex flex-col"
     >
-      <div className="flex min-h-[200px] flex-1 items-end gap-5">
+      <div className="flex min-h-[200px] flex-1 items-end gap-2 lg:gap-5">
         {data.map((d, i) => {
           const highlight = d.highlight ?? i === last;
           return (
