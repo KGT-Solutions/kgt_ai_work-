@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Head from 'next/head';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
-import { Chip, Select } from '../../components/orb';
+import { Chip, Select, cx } from '../../components/orb';
 import { TicketList, UnansweredDetail, PersonDetail } from '../../components/orb/tickets';
 
 // Tickets page. DATA CONTAINER: owns both tabs' data + UI state (active tab,
@@ -78,6 +78,7 @@ export default function TicketsPage() {
   const [branch, setBranch] = useState('all');
   const [selU, setSelU] = useState(DATA.unanswered.list[0].id);
   const [selP, setSelP] = useState(DATA.person.list[0].id);
+  const [openId, setOpenId] = useState(null); // mobile: null = list view, else the open ticket
 
   return (
     <>
@@ -94,21 +95,28 @@ export default function TicketsPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <Chip selected={tab === 'unanswered'} count="23" onClick={() => setTab('unanswered')}>Unanswered</Chip>
-            <Chip selected={tab === 'person'} count="4" onClick={() => setTab('person')}>Asked for a person</Chip>
+          {/* Mobile: tabs scroll sideways if they ever outgrow the row. */}
+          <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0">
+            <Chip selected={tab === 'unanswered'} count="23" onClick={() => { setTab('unanswered'); setOpenId(null); }} className="shrink-0">Unanswered</Chip>
+            <Chip selected={tab === 'person'} count="4" onClick={() => { setTab('person'); setOpenId(null); }} className="shrink-0">Asked for a person</Chip>
           </div>
 
-          <div className="grid min-h-[600px] grid-cols-1 overflow-hidden rounded-2xl border border-orb-hairline bg-orb-white lg:h-[calc(100vh-232px)] lg:grid-cols-[400px_1fr]">
+          {/* Desktop: two-pane card. Mobile (7A/7B → 7A.2/7B.2): the list is a full
+              screen; tapping a ticket opens the detail full-screen with Back. */}
+          <div className="lg:grid lg:h-[calc(100vh-232px)] lg:grid-cols-[400px_1fr] lg:overflow-hidden lg:rounded-2xl lg:border lg:border-orb-hairline lg:bg-orb-white">
             {tab === 'unanswered' ? (
               <>
-                <TicketList header={DATA.unanswered.listHeader} items={DATA.unanswered.list} selectedId={selU} onSelect={setSelU} className="border-b border-orb-hairline lg:border-b-0 lg:border-r" />
-                <UnansweredDetail ticket={DATA.unanswered.detail} />
+                <TicketList header={DATA.unanswered.listHeader} items={DATA.unanswered.list} selectedId={selU} onSelect={(id) => { setSelU(id); setOpenId(id); }} className={cx('lg:border-r lg:border-orb-hairline', openId ? 'hidden lg:flex' : 'flex')} />
+                <div className={cx('lg:block', openId ? 'block' : 'hidden lg:block')}>
+                  <UnansweredDetail ticket={DATA.unanswered.detail} onBack={() => setOpenId(null)} className="lg:h-full" />
+                </div>
               </>
             ) : (
               <>
-                <TicketList header={DATA.person.listHeader} items={DATA.person.list} selectedId={selP} onSelect={setSelP} footerNote={DATA.person.listFooter} className="border-b border-orb-hairline lg:border-b-0 lg:border-r" />
-                <PersonDetail person={DATA.person.detail} />
+                <TicketList header={DATA.person.listHeader} items={DATA.person.list} selectedId={selP} onSelect={(id) => { setSelP(id); setOpenId(id); }} footerNote={DATA.person.listFooter} className={cx('lg:border-r lg:border-orb-hairline', openId ? 'hidden lg:flex' : 'flex')} />
+                <div className={cx('lg:block', openId ? 'block' : 'hidden lg:block')}>
+                  <PersonDetail person={DATA.person.detail} onBack={() => setOpenId(null)} className="lg:h-full" />
+                </div>
               </>
             )}
           </div>
