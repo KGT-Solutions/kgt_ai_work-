@@ -56,20 +56,29 @@ export default function LeadsPage() {
   return (
     <>
       <Head><title>Leads & bookings · Orb</title></Head>
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-4 lg:gap-6">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
               <h1 className="orb-page-title text-orb-ink">Leads &amp; bookings</h1>
               <p className="mt-1 orb-body text-orb-secondary">Everyone who left their details with Orb, and what they asked for.</p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            {/* Desktop filters — top right */}
+            <div className="hidden flex-wrap items-center gap-3 lg:flex">
               <Select ariaLabel="Date range" value={range} options={DATA.rangeOptions} onChange={(e) => setRange(e.target.value)} />
               <Select ariaLabel="Branch" value={branch} options={DATA.branchOptions} onChange={(e) => setBranch(e.target.value)} />
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {DATA.tabs.map((t) => <Chip key={t.key} selected={tab === t.key} count={t.count} onClick={() => setTab(t.key)}>{t.label}</Chip>)}
+          {/* Mobile filter row — date · branch · status, scrolls sideways */}
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:hidden">
+            <Select className="shrink-0" ariaLabel="Date range" value={range} options={DATA.rangeOptions} onChange={(e) => setRange(e.target.value)} />
+            <Select className="shrink-0" ariaLabel="Branch" value={branch} options={DATA.branchOptions} onChange={(e) => setBranch(e.target.value)} />
+            <Select className="shrink-0" ariaLabel="Status" value={statusFilter} options={DATA.statusOptions} onChange={(e) => setStatusFilter(e.target.value)} />
+          </div>
+
+          {/* Tabs — scroll sideways on mobile, wrap on desktop */}
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0 lg:pb-0">
+            {DATA.tabs.map((t) => <Chip key={t.key} selected={tab === t.key} count={t.count} onClick={() => setTab(t.key)} className="shrink-0">{t.label}</Chip>)}
           </div>
 
           <LeadsTable

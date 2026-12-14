@@ -12,8 +12,10 @@ function Row({ label, value, action, onAction }) {
   );
 }
 
+// Mobile: each section sits in a bordered card (per Figma). Desktop: plain
+// title + divided rows (unchanged — card chrome removed at `lg`).
 const Section = ({ title, children }) => (
-  <div className="mt-5 first:mt-0">
+  <div className="mt-4 rounded-xl border border-orb-hairline px-4 py-3 first:mt-0 lg:mt-5 lg:rounded-none lg:border-0 lg:px-0 lg:py-0">
     <p className="mb-1 orb-body-strong text-orb-ink">{title}</p>
     {children}
   </div>
@@ -24,9 +26,11 @@ export default function LeadDrawer({ open, onClose, lead }) {
   if (!lead) return null;
 
   const footer = (
-    <div className="flex items-center justify-between gap-3">
-      <Button>Open conversation</Button>
-      <Button variant="primary">Mark as showed up</Button>
+    // Mobile: two equal-width buttons fill the pinned bar. Desktop: natural
+    // width, spaced apart (unchanged).
+    <div className="flex items-center gap-3 lg:justify-between">
+      <Button className="h-11 flex-1 justify-center lg:h-7 lg:flex-none">Open conversation</Button>
+      <Button variant="primary" className="h-11 flex-1 justify-center lg:h-7 lg:flex-none">Mark as showed up</Button>
     </div>
   );
 
