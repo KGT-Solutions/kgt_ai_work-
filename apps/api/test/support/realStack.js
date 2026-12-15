@@ -99,12 +99,22 @@ async function http(base, method, path, { body, token, apiKey, ip, headers = {} 
  * A complete tenant straight in the database: company, client login,
  * documents, an API key. Returns what the tests need to act as it.
  */
-async function createTenant(prisma, { name = 'Acme', password = 'tenant-password-123', documents = [], botPreference = 'both' } = {}) {
+async function createTenant(prisma, { name = 'Acme', password = 'tenant-password-123', documents = [], botPreference = 'both', entitlements = {} } = {}) {
   const { hashPassword } = require('../../src/utils/password');
   const { issueApiKey } = require('../../src/utils/tenantApiKeys');
   const slug = uid(name.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
   const email = `${slug}@example.test`;
-  const tenant = await prisma.tenant.create({ data: { name, slug, industryLabel: 'Testing', botPreference } });
+  // Grandfather test tenants: the plan-gated features (image upload, voice input,
+  // speech-to-speech) default ON in tests — as they do for tenants that existed
+  // before the entitlement migration — so existing suites don't have to grant
+  // them. A test of the paywall passes entitlements:{ entVoiceInput:false, … }.
+  const tenant = await prisma.tenant.create({
+    data: {
+      name, slug, industryLabel: 'Testing', botPreference,
+      entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true,
+      ...entitlements
+    }
+  });
   await prisma.tenantUser.create({ data: { tenantId: tenant.id, email, passwordHash: hashPassword(password) } });
   const { key } = await issueApiKey(prisma, tenant.id, 'test');
   if (documents.length) {

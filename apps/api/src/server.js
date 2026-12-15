@@ -4,7 +4,7 @@ const { assertProdSafety, ProdSafetyError } = require('./utils/assertProdSafety'
 const { describeLlmConfig, verifyLlmModels } = require('./engine/llmClient');
 const { verifyMailer, mailFrom } = require('./services/mailer');
 const { confirmationCooldownMs } = require('./services/leads');
-const { startSessionSummaryWorker } = require('./services/chatSessions');
+const { startSessionSummaryWorker, autoSummaryEnabled } = require('./services/chatSessions');
 const { startRetentionWorker } = require('./services/retention');
 const { startKnowledgeSyncWorker } = require('./services/knowledgeSync');
 const { describeSharedStore } = require('./lib/sharedStore');
@@ -113,9 +113,10 @@ process.on('uncaughtException', (err) => {
 const port = process.env.PORT || 4000;
 app.listen(port, () => {
   logger.info(`KGT AI Hub API running at http://localhost:${port}`);
-  // Summarizes idle conversations for the Sessions view (services/chatSessions.js).
-  // Here, not in app.js, so tests that load the app don't start it.
-  startSessionSummaryWorker();
+  // Conversation summaries are on demand (a button beside each chat in
+  // Conversations); SESSION_AUTO_SUMMARY=true brings back summarizing every idle
+  // conversation (services/chatSessions.js). Here, not in app.js, so tests don't start it.
+  if (autoSummaryEnabled()) startSessionSummaryWorker();
   // Chat-log retention (Feature 16). Fixed 30-day server policy, so the sweep
   // runs by default; set RETENTION_SWEEP_ENABLED=false to pause it.
   startRetentionWorker();

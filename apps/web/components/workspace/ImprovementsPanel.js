@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/router';
 import { Badge, Button, Card, CardHeader, EmptyState, Segmented, Skeleton } from '../ui';
 import { useToast } from '../ui/toast';
-import { IconAlert, IconArrowRight } from '../ui/icons';
+import { IconAlert, IconArrowRight, IconPencil, IconDocs, IconUpload } from '../ui/icons';
 import { BOTS } from './ConversationParts';
-import { SessionDrawer, shortId, visitorLabel } from './SessionsPanel';
+import { SessionDrawer, shortId, visitorLabel } from './SessionDetails';
 
 // Improvements: the conversations where a bot genuinely missed (GET
 // /improvements): a reply under 25% matching confidence
@@ -14,58 +15,85 @@ import { SessionDrawer, shortId, visitorLabel } from './SessionsPanel';
 // don't cover yet and add them. Click an entry for the full session.
 
 const BOT_FILTERS = [{ value: 'all', label: 'All bots' }, { value: 'sales', label: 'Sales' }, { value: 'support', label: 'Support' }];
-
-// TEMP PREVIEW DATA — shown only when the API returns no improvements, so the
-// empty page can be reviewed with content. Session ids match SessionsPanel's
-// DEMO_SESSIONS, so "Open session" opens the working demo drawer. Remove this
-// block (and the `usingDemo` fallback below) once real data exists.
-const DEMO_IMPROVEMENT_SESSIONS = [
-  {
-    id: 'demo-sess-a4', botType: 'support', externalUserId: 'visitor-5521', leads: [],
-    lastWeakAt: '2026-11-19T08:47:00Z', lowest: 0.18, weakAnswers: 2,
-    weak: [
-      { id: 'w-a4-1', question: 'Where is our patient data stored?', answer: 'I don’t have that detail documented yet — I’ll pass this to our team.', answered: false, confidence: 0.18, botType: 'support', at: '2026-11-19T08:46:00Z' },
-      { id: 'w-a4-2', question: 'Are you HIPAA compliant?', answer: 'I’m not certain from the documents I have.', answered: true, confidence: 0.24, botType: 'support', at: '2026-11-19T08:47:00Z' }
-    ]
-  },
-  {
-    id: 'demo-sess-a6', botType: 'support', externalUserId: 'visitor-3310', leads: [],
-    lastWeakAt: '2026-11-22T14:03:00Z', lowest: 0.22, weakAnswers: 1,
-    weak: [
-      { id: 'w-a6-1', question: 'What are your success rates for women over 40?', answer: 'I don’t have age-specific figures in the documents — please check with the clinic.', answered: true, confidence: 0.22, botType: 'support', at: '2026-11-22T14:03:00Z' }
-    ]
-  },
-  {
-    id: 'demo-sess-a3', botType: 'sales', externalUserId: 'visitor-8842', leads: [],
-    lastWeakAt: '2026-11-22T13:05:00Z', lowest: 0.26, weakAnswers: 2,
-    weak: [
-      { id: 'w-a3-1', question: 'Do you offer EMI or instalment plans?', answer: 'I couldn’t find pricing-plan details in the documents.', answered: false, confidence: 0.26, botType: 'sales', at: '2026-11-22T13:04:00Z' },
-      { id: 'w-a3-2', question: 'Is there a free trial?', answer: 'I’m not sure that’s documented.', answered: true, confidence: 0.29, botType: 'sales', at: '2026-11-22T13:05:00Z' }
-    ]
-  }
-];
-const DEMO_IMPROVEMENTS = { below: 0.25, totalSessions: 3, totalWeakAnswers: 5, sessions: DEMO_IMPROVEMENT_SESSIONS, nextPage: null };
-
 const pct = (c) => `${Math.round(c * 100)}%`;
+// Why a reply missed (ChatMessage.missReason on the API). Only an outage or the
+// budget is called out: a plain content gap is what this whole list is about.
+// 'partial' IS a content gap, but one the score can't show (it is usually
+// high): the bot answered what it could and named what your documents lack.
+const MISS_REASONS = {
+  outage: { label: 'AI unavailable', tone: 'neutral' },
+  budget: { label: 'Budget reached', tone: 'neutral' },
+  partial: { label: 'Partly answered', tone: 'warning' }
+};
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-// Under the support gate (30%) the bot refused to answer at all.
-const scoreTone = (c) => (c < 0.3 ? 'danger' : 'warning');
+// Under the answer line (40%) the Support bot handed off instead of answering.
+const scoreTone = (c) => (c < 0.4 ? 'danger' : 'warning');
 
+// Each miss can be fixed straight away: "Edit" reveals two routes into the
+// Knowledge section — "Text" opens the Write editor seeded with this question,
+// "Upload" opens the file-upload zone — so the user never has to find the
+// section and set it up by hand. Only offered on the client dashboard, where
+// /dashboard/documents exists (the staff console uses in-page tabs instead).
 function WeakAnswer({ item }) {
+  const router = useRouter();
+  const [menu, setMenu] = useState(false);
   const bot = BOTS[item.botType];
+  const canEdit = !!router.pathname?.startsWith('/dashboard');
+  const reason = MISS_REASONS[item.missReason];
+
+  const goDocs = (docMode) => {
+    const query = { tab: 'documents', mode: docMode };
+    if (docMode === 'write' && item.question) query.question = item.question;
+    router.push({ pathname: '/dashboard/documents', query });
+  };
+
   return (
     <li className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-3 py-2.5">
       <div className="flex items-start justify-between gap-3">
         <p className="min-w-0 text-[13px] font-medium leading-relaxed text-fg">
           {item.question || <span className="font-normal italic text-fg-3">Question not recorded</span>}
         </p>
-        <Badge tone={scoreTone(item.confidence)} className="shrink-0 tabular-nums">{pct(item.confidence)}</Badge>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {reason && <Badge tone={reason.tone}>{reason.label}</Badge>}
+          <Badge tone={scoreTone(item.confidence)} className="tabular-nums">{pct(item.confidence)}</Badge>
+        </div>
       </div>
+      {item.missReason === 'partial' ? (
+        <p className="mt-1 text-[12px] text-amber-200/90">
+          Missing from your documents: <span className="font-medium">{item.missingInfo || 'part of this question'}</span>
+        </p>
+      ) : reason && (
+        <p className="mt-1 text-[11px] text-fg-3">
+          {item.missReason === 'outage'
+            ? 'Not a content gap: the AI service was down when this was asked.'
+            : 'Not a content gap: your monthly AI budget was used up when this was asked.'}
+        </p>
+      )}
       <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-fg-3">
         {!item.answered && <span className="mr-1 text-fg-2">No answer given ·</span>}
         {item.answer}
       </p>
-      {bot && <p className="mt-1 text-[11px] text-fg-3">{bot.label} · {new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>}
+      {(bot || canEdit) && (
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        {bot && <p className="text-[11px] text-fg-3">{bot.label} · {new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>}
+        {canEdit && (
+          <div className="ml-auto flex items-center gap-1.5">
+            {menu ? (
+              <>
+                <span className="text-[11px] text-fg-3">Add to knowledge:</span>
+                <Button size="sm" variant="secondary" onClick={() => goDocs('write')}><IconDocs className="h-3.5 w-3.5" /> Text</Button>
+                <Button size="sm" variant="secondary" onClick={() => goDocs('upload')}><IconUpload className="h-3.5 w-3.5" /> Upload</Button>
+                <Button size="sm" variant="ghost" onClick={() => setMenu(false)}>Cancel</Button>
+              </>
+            ) : (
+              <Button size="sm" variant="ghost" onClick={() => setMenu(true)} aria-label="Edit — add this to your knowledge">
+                <IconPencil className="h-3.5 w-3.5" /> Edit
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      )}
     </li>
   );
 }
@@ -127,12 +155,7 @@ export default function ImprovementsPanel({ ws, openId = null, onOpenChange }) {
     }
   };
 
-  // TEMP PREVIEW: when the API has no improvements, show DEMO data (filtered client-side).
-  const usingDemo = !!data && data.sessions?.length === 0;
-  const view = usingDemo
-    ? { ...DEMO_IMPROVEMENTS, sessions: DEMO_IMPROVEMENTS.sessions.filter((s) => botFilter === 'all' || s.botType === botFilter) }
-    : data;
-  const below = view?.below ?? 0.25;
+  const below = data?.below ?? 0.4;
   const close = useCallback(() => onOpenChange?.(null), [onOpenChange]);
 
   return (
@@ -140,14 +163,14 @@ export default function ImprovementsPanel({ ws, openId = null, onOpenChange }) {
       <Card>
         <CardHeader icon={<IconAlert className="h-4 w-4" />} title="Answers to improve"
           description={data
-            ? `${plural(view.totalSessions, 'conversation')} · ${plural(view.totalWeakAnswers, 'missed answer')} (no answer from your documents, or under ${pct(below)} confidence)`
+            ? `${plural(data.totalSessions, 'conversation')} · ${plural(data.totalWeakAnswers, 'missed answer')} (no answer from your documents, or under ${pct(below)} confidence)`
             : 'Loading…'} />
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3">
           <Segmented label="Filter by bot" options={BOT_FILTERS} value={botFilter} onChange={setBotFilter} />
           <p className="text-xs text-fg-3">These questions point to topics your documents don't cover well yet.</p>
         </div>
         <div className="p-5">
-          {!data ? <Skeleton className="h-32" /> : view.sessions.length === 0 ? (
+          {!data ? <Skeleton className="h-32" /> : data.sessions.length === 0 ? (
             <EmptyState icon={<IconAlert className="h-5 w-5" />} title="Nothing to improve right now">
               When your Sales or Support bot can't answer from your documents, or answers with less than {pct(below)} confidence,
               the conversation shows up here with the question it struggled with.
@@ -155,9 +178,9 @@ export default function ImprovementsPanel({ ws, openId = null, onOpenChange }) {
           ) : (
             <>
               <ul className="space-y-3">
-                {view.sessions.map((s) => <ImprovementCard key={s.id} session={s} below={below} onOpen={(id) => onOpenChange?.(id)} />)}
+                {data.sessions.map((s) => <ImprovementCard key={s.id} session={s} below={below} onOpen={(id) => onOpenChange?.(id)} />)}
               </ul>
-              {view.nextPage != null && (
+              {data.nextPage != null && (
                 <div className="mt-4 flex justify-center">
                   <Button variant="ghost" size="sm" loading={loadingMore} onClick={loadMore}>Load older conversations</Button>
                 </div>

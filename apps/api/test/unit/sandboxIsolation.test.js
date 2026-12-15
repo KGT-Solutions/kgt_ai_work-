@@ -93,7 +93,9 @@ describe('fileSupportTicket: sandbox guard', () => {
   });
 
   test('a live ctx files the ticket as before', async () => {
-    const r = await fileSupportTicket({ profile: { botType: 'support' }, query: 'q', confidence: 0.1, ctx: { tenantId: 't', sessionId: 's', sandbox: false } });
+    // A support follow-up kind: an unanswered miss files no ticket any more
+    // (services/recordStream.js — it's a knowledge gap, shown in Improvements).
+    const r = await fileSupportTicket({ profile: { botType: 'support' }, query: 'q', ctx: { tenantId: 't', sessionId: 's', sandbox: false }, kind: 'human_request' });
     assert.equal(ticketCreate, 1);
     assert.ok(r && r.id);
   });

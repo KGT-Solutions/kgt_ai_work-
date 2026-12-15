@@ -147,7 +147,8 @@ docker-compose.yml, .env.docker.example, DOCUMENTATION.md
 
 On top of this, a **semantic** layer (`engine/hybridRetriever.js`) runs a pgvector cosine search over per-chunk OpenAI embeddings (`text-embedding-3-small`, 1536-dim, stored in `DocumentChunk.embedding`) and fuses the two rankings with **Reciprocal Rank Fusion** so a conceptually relevant chunk that shares no keywords can still surface. Design guarantees:
 
-- **The confidence gate stays lexical.** RRF decides *order* only; `confidence.js` gates on the best chunk's unweighted **lexical** score, so semantic matching can improve recall and ranking but can never push an ungrounded answer past the 30% gate (§3.4).
+- **The confidence gate blends keywords and meaning.** RRF still decides *order* only, but the gate itself is no longer lexical: `confidence.js blendConfidence` scores a turn as `0.6 × meaning + 0.4 × keyword` (`CONFIDENCE_SEMANTIC_WEIGHT`), where *meaning* is the best chunk's cosine similarity mapped linearly from 0.20 → 0 to 0.70 → 1 (`SEMANTIC_SIMILARITY_FLOOR` / `_CEIL`) and *keyword* is the best chunk's **unweighted** lexical score — so per-category weights still cannot lift a weak match over the gate. Calibration (`scripts/calibrate-confidence.js`) drove this change: keywords alone scored off-topic questions at 33–50% purely from common words, while meaning separates them cleanly (off-topic ≤ ~21% similarity, real questions ~45–78%). The score is read against three bands (§3.4): below 30% is off-topic (a kind redirect, confirmed by a relevance check), 30–40% is on-topic but too weak (hand off rather than guess), 40% and above lets the model answer. **Neither half decides whether the answer is actually present** — that remains the model's no-answer sentinel, plus a `MISSING_INFO` line naming anything the excerpts didn't cover, since an uncovered on-topic question still scores 60–77%.
+- **The gate degrades to the old lexical behaviour.** With no meaning score (embeddings off or the provider unreachable) the confidence is the keyword score alone, exactly as before, and the 30% off-topic band is not applied at all — keyword scores cannot judge relevance on their own.
 - **Graceful degradation.** With `HYBRID_SEARCH_ENABLED=false`, no `OPENAI_API_KEY`, or the embedding provider unreachable, retrieval falls back to exactly the lexical result — no turn fails.
 - **Index maintenance.** `DocumentChunk` rows are the source-of-truth `TenantDocument.content` re-chunked; they are rebuilt and re-embedded in the background on the read path (`domains/tenantProfile.loadTenantKnowledge` → `services/shared/chunkStore.syncTenantChunks`) whenever a tenant's knowledge changes, and backfilled for existing tenants with `npm run embeddings:backfill`. The vector index is a ranking aid over the lexical source of truth, so brief staleness affects only ordering, never grounding. Requires a Postgres with the `pgvector` extension (`docker-compose` uses `pgvector/pgvector:pg16`).
 
@@ -278,8 +279,9 @@ One engine (`engine/chatEngine.js`) runs every turn for both bots:
 
 1. **Actions first.** Before retrieval, deterministic handlers catch greetings and thanks, requests for a person or a demo, a yes/no to a follow-up offer, and an email address left in reply to a bot. These never call the model.
 2. **Retrieve** the bot's scoped chunks (§3.3) and rank them (§2.4), top 3.
-3. **Confidence.** The best *unweighted* score is mapped to 0–1 on a saturating curve (`score / (score + k)`, `engine/confidence.js`).
-   - **Support Bot:** below the tenant's `minConfidence` (default **0.30**; exactly 0.30 passes) the model is *not* called. The visitor gets a warm handoff reply, and a support ticket is filed with the confidence score.
+3. **Confidence.** Keyword evidence (the best *unweighted* score on a saturating curve, `score / (score + k)`) blended with meaning evidence (the closest chunk's cosine similarity): `0.6 × meaning + 0.4 × keyword` (`engine/confidence.js`). With no meaning score it is the keyword score alone.
+   - **Off topic (below 30%):** most likely not about the company. A relevance check has the last word; confirmed, the visitor gets a kind redirect and the turn is dropped entirely — no model call, no handoff, no ticket, and left out of Improvements (`missReason 'off_topic'`). Only applied when a meaning score is present.
+   - **Support Bot:** below the tenant's `minConfidence` (default **0.40**; exactly 0.40 passes) the model is *not* called. The visitor gets a warm handoff reply and the miss is recorded for Improvements. No ticket is filed for an unanswered miss — only a conversation with someone to get back to becomes a ticket (`services/recordStream.js`).
    - **Sales Bot:** no gate before the model (a sales conversation shouldn't stall on a near-miss). It hands off only when the model finds no answer **and** confidence is below the threshold.
 4. **Generate** (or serve from the answer cache) with the grounding and style rules.
 5. **No answer?** If the model returns the sentinel: below the threshold → handoff + ticket; at or above it → a contextual "could you tell me more?" reply, with no ticket (the documents are relevant; the wording didn't match).
@@ -349,7 +351,7 @@ flowchart TD
 | Model | Purpose | Key fields |
 |---|---|---|
 | `Operator` | KGT staff accounts | `email`, `passwordHash` |
-| `Tenant` | A customer company | `slug`, `name`, `industryLabel`, `persona`, `outOfScopeMessage`, `minConfidence` (0.30), `active`, `botPreference`, `readinessScore` / `Level` / `Report` / `ContentHash` / `AuditedAt` |
+| `Tenant` | A customer company | `slug`, `name`, `industryLabel`, `persona`, `outOfScopeMessage`, `minConfidence` (0.40), `active`, `botPreference`, `readinessScore` / `Level` / `Report` / `ContentHash` / `AuditedAt` |
 | `TenantUser` | A company's dashboard login | `email` (unique), `passwordHash`, `passwordChangedAt` |
 | `PasswordResetCode` | Forgot-password codes | `codeHash`, `expiresAt`, `attempts`, `usedAt` |
 | `EmailVerification` | Signup email OTP | `email` (unique), `codeHash`, `expiresAt`, `attempts`, `verified`, `verifiedAt`, `usedAt`, `lastSentAt` |

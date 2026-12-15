@@ -90,6 +90,8 @@ services:
       # The fixture website lives on this private network.
       CRAWLER_ALLOW_PRIVATE_HOSTS: "true"
       SIGNUP_RATE_LIMIT_MAX: 20
+      # Every spec signs its own company up from this one IP (email code first).
+      OTP_SEND_IP_MAX: 20
       LEAD_SUMMARY_IDLE_SEC: 2
       # Idle conversations summarized within seconds, not minutes (leadsAndSummaries.spec.js).
       SESSION_SUMMARY_IDLE_SEC: 2

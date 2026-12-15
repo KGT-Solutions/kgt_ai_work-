@@ -13,6 +13,7 @@ const { parseCategory, suggestCategory } = require('../services/shared/documentC
 const { crawlConsentRecord, hostOf } = require('../services/shared/crawlConsent');
 const { createIpRateLimiter } = require('../utils/ipRateLimit');
 const { handleChat } = require('../services/tenantChat');
+const { submitConnectForm, ConnectFormError } = require('../services/connectForm');
 const { transcribeAudio, isSttConfigured, MAX_AUDIO_BYTES } = require('../services/shared/speechToText');
 const { isS2sConfigured } = require('../services/shared/speechToSpeech');
 const { runVoiceChat } = require('../services/voiceChat');
@@ -36,15 +37,20 @@ const sheetsSync = require('../services/sheetsSync');
 const { redirectUri: sheetsRedirectUri } = require('./sheetsOAuth.routes');
 const { scheduleFaqGeneration, isFaqGenerationRunning } = require('../services/tenantFaqs');
 const { usageBreakdowns } = require('../services/usageStats');
+const { conversationCounts } = require('../services/conversationStats');
+const { getTraffic, parseTrafficQuery } = require('../services/trafficInsights');
 const { wrapRouterAsync } = require('../utils/wrapAsync');
 const { parseBotScope, parseBotPreference, scopeCounts } = require('../services/shared/botScope');
 const { answerCache } = require('../engine/answerCache');
 const { ingestUpload, FileIngestError, MAX_UPLOAD_BYTES } = require('../services/shared/fileIngest');
+const { ORIGINS, parseOrigin, fileSource, writtenSource, websiteSource, sourcesText } = require('../services/shared/docSource');
 const { documentChunks } = require('../domains/tenantProfile');
 const { auditTenant, tenantReadiness, recomputeReadiness, saveTenantReadiness, scheduleTenantAudit } = require('../services/botAuditor');
 const { getGuardrails, saveGuardrails, parseGuardrailsInput } = require('../services/guardrails');
+const { featureAccess } = require('../services/featureAccess');
+const { LEADS_BOT_TYPE, TICKETS_BOT_TYPE, SUPPORT_TICKET_KINDS } = require('../services/recordStream');
 const { runSessionSummary, claimSession } = require('../services/chatSessions');
-const { teamRecipients, parseTeamEmail, lowConfidenceBelow } = require('../services/teamAlerts');
+const { teamRecipients, parseTeamEmail } = require('../services/teamAlerts');
 const instructions = require('../services/tenantInstructions');
 const escalationSvc = require('../services/escalation');
 const helpdeskSettings = require('../services/helpdesk/helpdeskSettings');
@@ -64,7 +70,8 @@ const { rowsToCsv, BOM } = require('../services/shared/csvExport');
 const router = express.Router({ mergeParams: true });
 
 const DOC_FIELDS = {
-  id: true, title: true, content: true, category: true, botScope: true, sourceUrl: true, createdAt: true, updatedAt: true
+  id: true, title: true, content: true, category: true, botScope: true, sourceUrl: true,
+  origin: true, sourceFile: true, authorName: true, addedVia: true, createdAt: true, updatedAt: true
 };
 const API_KEY_PUBLIC_FIELDS = { id: true, keyPrefix: true, label: true, createdAt: true, lastUsedAt: true, revokedAt: true, allowedOrigins: true };
 const MAX_TITLE_LEN = 200;
@@ -155,8 +162,10 @@ router.post('/documents', async (req, res) => {
   if (!botScope.ok) return res.status(400).json({ error: botScope.error });
   if (!(await roomForDocuments(req.tenant.id, 1))) return res.status(409).json(TOO_MANY_DOCS);
 
+  // Typed by a person: from the Write tab, or as the fix for an Improvements gap.
+  const addedVia = req.body?.addedVia === 'improvement' ? 'improvement' : 'write';
   const doc = await prisma.tenantDocument.create({
-    data: { tenantId: req.tenant.id, title, content, category: category.value, botScope: botScope.value },
+    data: { tenantId: req.tenant.id, title, content, category: category.value, botScope: botScope.value, ...writtenSource(req, addedVia) },
     select: DOC_FIELDS
   });
   await invalidateTenantKnowledge(req.tenant.id); // next chat request re-reads from the DB
@@ -210,7 +219,9 @@ router.post('/documents/file', (req, res, next) => fileUpload.single('file')(req
     title: p.title.slice(0, MAX_TITLE_LEN),
     content: p.markdown,
     category: chosen ? chosen.value : suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' }),
-    botScope: botScope.value
+    botScope: botScope.value,
+    // Inside a .zip, each page names its own file; otherwise the upload's name.
+    ...fileSource(p.sourceFile || req.file.originalname, req)
   }));
   await prisma.tenantDocument.createMany({ data: docs });
   await invalidateTenantKnowledge(req.tenant.id);
@@ -244,7 +255,8 @@ router.post('/documents/pdf', pdfUploadMiddleware, async (req, res) => {
     tenantId: req.tenant.id,
     title: p.title.slice(0, MAX_TITLE_LEN),
     content: p.markdown,
-    category: chosen ? chosen.value : suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' })
+    category: chosen ? chosen.value : suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' }),
+    ...fileSource(req.file.originalname, req)
   }));
   await prisma.tenantDocument.createMany({ data: docs });
   await invalidateTenantKnowledge(req.tenant.id);
@@ -292,6 +304,13 @@ router.patch('/documents/:documentId', async (req, res) => {
     const botScope = parseBotScope(req.body.botScope, null);
     if (!botScope.ok || !botScope.value) return res.status(400).json({ error: botScope.error || 'botScope cannot be empty' });
     data.botScope = botScope.value;
+  }
+  // Where it came from (website | file | written | catalog): lets the company
+  // label a document added before source tracking, or correct one.
+  if (req.body?.origin !== undefined) {
+    const origin = parseOrigin(req.body.origin);
+    if (!origin) return res.status(400).json({ error: `origin must be one of: ${ORIGINS.join(', ')}` });
+    data.origin = origin;
   }
   if (!Object.keys(data).length) return res.status(400).json({ error: 'Nothing to update' });
 
@@ -370,9 +389,10 @@ router.post('/scrape', async (req, res) => {
         content: page.markdown,
         sourceUrl: page.url,
         // No review step here; the Documents list can re-file it afterwards.
-        category: suggestCategory({ title: page.title, url: page.url, markdown: page.markdown, source: 'crawl' })
+        category: suggestCategory({ title: page.title, url: page.url, markdown: page.markdown, source: 'crawl' }),
+        ...websiteSource(req)
       },
-      select: { id: true, title: true, sourceUrl: true, category: true }
+      select: { id: true, title: true, sourceUrl: true, category: true, origin: true }
     })));
   });
   await invalidateTenantKnowledge(req.tenant.id);
@@ -1083,6 +1103,39 @@ router.patch('/guardrails', async (req, res) => {
   res.json(await saveGuardrails(req.tenant.id, parsed.data));
 });
 
+// ── Plan-gated chat features (dashboard → Guardrails). Returns the effective
+// state of image upload / voice input / speech-to-speech for this tenant, split
+// into the entitlement layer (what their subscription includes — read-only here,
+// set by KGT operators) and the preference layer (their own on/off, editable
+// below). services/featureAccess.js is the single source of truth; the widget and
+// the chat/voice routes enforce the same answer.
+const FEATURE_PREF_KEYS = ['imagesEnabled', 'voiceInputEnabled', 'speechToSpeechEnabled'];
+
+async function tenantEntitlements(tenantId) {
+  return prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: { entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true }
+  });
+}
+
+router.get('/features', async (req, res) => {
+  const [tenant, guardrails] = await Promise.all([tenantEntitlements(req.tenant.id), getGuardrails(req.tenant.id)]);
+  res.json(featureAccess(tenant, guardrails));
+});
+
+router.patch('/features', async (req, res) => {
+  // A tenant may change only their own on/off PREFERENCES — never entitlements,
+  // which are the subscription and belong to KGT operators. Any other key
+  // (including ent*) is simply ignored here.
+  const body = req.body || {};
+  const prefs = {};
+  for (const key of FEATURE_PREF_KEYS) if (key in body) prefs[key] = body[key];
+  const parsed = parseGuardrailsInput(prefs);
+  if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+  const [saved, tenant] = await Promise.all([saveGuardrails(req.tenant.id, parsed.data), tenantEntitlements(req.tenant.id)]);
+  res.json(featureAccess(tenant, saved));
+});
+
 // ── API keys. Plaintext is returned only by the POST that issues a key;
 // the list shows prefixes and dates. Rotation is issue-then-revoke, so a
 // live widget never has a moment without a valid key.
@@ -1158,13 +1211,44 @@ router.delete('/api-keys/:keyId', async (req, res) => {
 // of an API key (keys are stored hashed and can't be read back).
 router.post('/chat', handleChat);
 
+// The in-chat connect form, in the dashboard test chat. req.actor is set here,
+// so submitConnectForm runs sandbox=true and writes no Lead/Ticket/CRM — the
+// owner can try the form without creating real records.
+router.post('/chat/form', async (req, res, next) => {
+  try {
+    res.json(await submitConnectForm({ tenant: req.tenant, body: req.body, sandbox: true }));
+  } catch (err) {
+    if (err instanceof ConnectFormError) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
 // Voice input for the dashboard sandbox: transcribe an audio blob (Groq Whisper)
 // and return { text, language } so the composer populates the input and the bot
 // replies in the spoken language. Same service as the public widget endpoint,
 // JWT-scoped to req.tenant here. Billable, so rate-limited per tenant.
 const audioUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_AUDIO_BYTES, files: 1 } });
 const isWsTranscribeLimited = createIpRateLimiter({ name: 'workspace-transcribe', max: 60, windowMs: 10 * 60 * 1000 });
-router.post('/transcribe', (req, res, next) => audioUpload.single('audio')(req, res, (err) => {
+
+// Refuse a disabled feature BEFORE multer buffers the upload (mirrors the public
+// widget's admitTranscription / admitVoiceChat): the dashboard test bot honours
+// the same entitlement AND preference the live widget does, so the owner previews
+// exactly what a visitor gets (services/featureAccess.js).
+async function admitWsTranscription(req, res, next) {
+  try {
+    const [ent, g] = await Promise.all([tenantEntitlements(req.tenant.id), getGuardrails(req.tenant.id)]);
+    if (!featureAccess(ent, g).voiceInput) return res.status(403).json({ error: 'Voice input is not enabled for this assistant.' });
+    next();
+  } catch (err) { next(err); }
+}
+async function admitWsVoiceChat(req, res, next) {
+  try {
+    const [ent, g] = await Promise.all([tenantEntitlements(req.tenant.id), getGuardrails(req.tenant.id)]);
+    if (!featureAccess(ent, g).speechToSpeech) return res.status(403).json({ error: 'Voice conversations are not enabled for this assistant.' });
+    next();
+  } catch (err) { next(err); }
+}
+router.post('/transcribe', admitWsTranscription, (req, res, next) => audioUpload.single('audio')(req, res, (err) => {
   if (!err) return next();
   if (err instanceof multer.MulterError) {
     return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({
@@ -1190,7 +1274,7 @@ router.post('/transcribe', (req, res, next) => audioUpload.single('audio')(req, 
 // widget route, but JWT-scoped and sandboxed: req.actor is set here, so
 // runVoiceChat → runTenantChat runs with sandbox=true and writes no live
 // session, lead or usage. Guardrails are not applied to the owner's own test.
-router.post('/voice-chat', (req, res, next) => audioUpload.single('audio')(req, res, (err) => {
+router.post('/voice-chat', admitWsVoiceChat, (req, res, next) => audioUpload.single('audio')(req, res, (err) => {
   if (!err) return next();
   if (err instanceof multer.MulterError) {
     return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({
@@ -1218,12 +1302,31 @@ router.post('/voice-chat', (req, res, next) => audioUpload.single('audio')(req, 
 
 // ── Tickets and usage
 
+// Tickets = the SUPPORT bot's follow-ups only (services/recordStream.js): Raise
+// a ticket, "I want a person", demo requests and emails left with the support
+// bot. Scoped here as well as at creation, so a legacy row filed before the
+// stream rule — a sales-bot ticket, or a knowledge-gap kind (unanswered /
+// outage / budget, which live in Improvements) — never shows. Each ticket
+// carries its conversation's AI summary (ChatSession.summary) once one has been
+// written — on request from Conversations — with no extra LLM call here.
 router.get('/tickets', async (req, res) => {
-  res.json(await prisma.supportTicket.findMany({
-    where: { tenantId: req.tenant.id },
+  const tickets = await prisma.supportTicket.findMany({
+    where: { tenantId: req.tenant.id, botType: TICKETS_BOT_TYPE, kind: { in: [...SUPPORT_TICKET_KINDS] } },
     orderBy: { createdAt: 'desc' },
     take: 100,
-    select: { id: true, query: true, confidence: true, kind: true, botType: true, contactEmail: true, status: true, createdAt: true }
+    select: { id: true, query: true, confidence: true, kind: true, botType: true, contactEmail: true, status: true, createdAt: true,
+      // In-chat "Raise a ticket" form fields (null for engine-filed tickets).
+      visitorName: true, contactPhone: true, source: true, sessionId: true }
+  });
+  const sessionIds = [...new Set(tickets.map((t) => t.sessionId).filter(Boolean))];
+  const sessions = sessionIds.length ? await prisma.chatSession.findMany({
+    where: { tenantId: req.tenant.id, id: { in: sessionIds } },
+    select: { id: true, summary: true, summaryStatus: true }
+  }) : [];
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  res.json(tickets.map((t) => {
+    const s = t.sessionId ? byId.get(t.sessionId) : null;
+    return { ...t, summary: s?.summaryStatus === 'ready' ? s.summary : null };
   }));
 });
 
@@ -1279,7 +1382,7 @@ router.post('/tickets/:id/answer', async (req, res) => {
       });
       if (claimed.count === 0) throw new TicketNotOpen();
       return tx.tenantDocument.create({
-        data: { tenantId: req.tenant.id, title, content, category: category.value, botScope: botScope.value },
+        data: { tenantId: req.tenant.id, title, content, category: category.value, botScope: botScope.value, ...writtenSource(req, 'ticket') },
         select: DOC_FIELDS
       });
     });
@@ -1310,7 +1413,9 @@ const LEAD_BOT_TYPES = ['sales', 'support'];
 const MAX_LEADS = 200;
 const LEAD_FIELDS = {
   id: true, botType: true, sessionId: true, email: true, chatSummary: true, summaryStatus: true, fullTranscript: true,
-  status: true, confirmationSentAt: true, createdAt: true, updatedAt: true
+  status: true, confirmationSentAt: true, createdAt: true, updatedAt: true,
+  // In-chat "Book consultancy" form fields (null for leads captured in chat).
+  name: true, phone: true, message: true, source: true
 };
 
 // undefined/"all" -> no filter; a known value -> that value; anything else -> error.
@@ -1326,15 +1431,23 @@ router.get('/leads', async (req, res) => {
   const status = leadFilter(req.query.status, LEAD_STATUSES, (v) => v.toUpperCase());
   if (!status.ok) return res.status(400).json({ error: `status must be one of: all, ${LEAD_STATUSES.join(', ')}` });
 
-  const where = { tenantId: req.tenant.id };
-  if (botType.value) where.botType = botType.value;
+  // Leads = the SALES bot's stream only (services/recordStream.js). Forced here
+  // whatever botType the caller asks for, so a legacy support lead (filed before
+  // the stream rule) never shows; botType stays accepted for older clients.
+  const scope = { tenantId: req.tenant.id, botType: LEADS_BOT_TYPE };
+  const where = { ...scope };
   if (status.value) where.status = status.value;
 
-  const [leads, groups] = await Promise.all([
-    prisma.lead.findMany({ where, orderBy: { createdAt: 'desc' }, take: MAX_LEADS, select: LEAD_FIELDS }),
-    prisma.lead.groupBy({ by: ['botType', 'status'], where: { tenantId: req.tenant.id }, _count: { _all: true } })
+  const [leads, groups, fromForm] = await Promise.all([
+    botType.value && botType.value !== LEADS_BOT_TYPE
+      ? Promise.resolve([])
+      : prisma.lead.findMany({ where, orderBy: { createdAt: 'desc' }, take: MAX_LEADS, select: LEAD_FIELDS }),
+    prisma.lead.groupBy({ by: ['botType', 'status'], where: scope, _count: { _all: true } }),
+    // Conversion metric: leads that came from the in-chat "Book consultancy" form
+    // rather than an email left mid-chat.
+    prisma.lead.count({ where: { ...scope, source: 'consultancy_form' } })
   ]);
-  const counts = { total: 0, sales: 0, support: 0, NEW: 0, CONTACTED: 0 };
+  const counts = { total: 0, sales: 0, support: 0, NEW: 0, CONTACTED: 0, fromForm };
   for (const g of groups) {
     const n = g._count._all;
     counts.total += n;
@@ -1348,13 +1461,14 @@ router.get('/leads', async (req, res) => {
 router.patch('/leads/:leadId', async (req, res) => {
   const status = String(req.body?.status || '').toUpperCase();
   if (!LEAD_STATUSES.includes(status)) return res.status(400).json({ error: `status must be one of: ${LEAD_STATUSES.join(', ')}` });
-  const lead = await prisma.lead.findFirst({ where: { id: req.params.leadId, tenantId: req.tenant.id }, select: { id: true } });
+  // Sales stream only, like GET /leads: a legacy support lead reads as missing.
+  const lead = await prisma.lead.findFirst({ where: { id: req.params.leadId, tenantId: req.tenant.id, botType: LEADS_BOT_TYPE }, select: { id: true } });
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
   res.json(await prisma.lead.update({ where: { id: lead.id }, data: { status }, select: LEAD_FIELDS }));
 });
 
-// ── Sessions: every conversation with its AI summary (services/chatSessions.js),
-// newest activity first, for the Sessions view of Leads & Summaries.
+// ── Sessions: every conversation (with its AI summary once one has been asked
+// for — services/chatSessions.js), newest activity first, for Conversations.
 //
 // GET /sessions?botType=all|sales|support&cursor=<session id> — 30 per page;
 // nextCursor is null on the last page. Each row carries the leads captured in
@@ -1369,7 +1483,8 @@ const isSummarizeLimited = createIpRateLimiter({ name: 'workspace-summarize', ma
 async function leadsBySession(tenantId, sessionIds) {
   if (!sessionIds.length) return new Map();
   const rows = await prisma.lead.findMany({
-    where: { tenantId, sessionId: { in: sessionIds } },
+    // Sales leads only (services/recordStream.js): a legacy support lead isn't a lead any more.
+    where: { tenantId, sessionId: { in: sessionIds }, botType: LEADS_BOT_TYPE },
     orderBy: { createdAt: 'asc' },
     select: { id: true, sessionId: true, email: true, status: true, botType: true }
   });
@@ -1553,6 +1668,15 @@ router.get('/sessions/export.csv', async (req, res) => {
   sendCsv(res, `chat-logs-${new Date().toISOString().slice(0, 10)}.csv`, rowsToCsv(headers, data));
 });
 
+// How many conversations each agent (bot) has — for the Conversations view's
+// agent picker. Counts sessions with at least one message, same as the list.
+// Declared before '/sessions/:sessionId' so "counts" isn't read as an id.
+router.get('/sessions/counts', async (req, res) => {
+  // { sales, support, other, total } — the shared definition (services/conversationStats.js).
+  const countsFor = await conversationCounts([req.tenant.id]);
+  res.json(countsFor(req.tenant.id));
+});
+
 // One conversation: its summary, leads and every message, oldest first.
 // confidence is included: it's this tenant's own review data.
 router.get('/sessions/:sessionId', async (req, res) => {
@@ -1565,7 +1689,7 @@ router.get('/sessions/:sessionId', async (req, res) => {
       where: { sessionId: session.id },
       orderBy: CHRONOLOGICAL,
       take: 500,
-      select: { id: true, role: true, content: true, botType: true, confidence: true, answered: true, imageKeys: true, source: true, createdAt: true }
+      select: { id: true, role: true, content: true, botType: true, confidence: true, answered: true, imageKeys: true, source: true, sources: true, createdAt: true }
     }),
     leadsBySession(req.tenant.id, [session.id])
   ]);
@@ -1585,13 +1709,14 @@ router.get('/sessions/:sessionId/export.csv', async (req, res) => {
   if (!session) return res.status(404).json({ error: 'Session not found' });
   const messages = await prisma.chatMessage.findMany({
     where: { sessionId: session.id }, orderBy: CHRONOLOGICAL, take: 2000,
-    select: { role: true, content: true, botType: true, confidence: true, answered: true, source: true, createdAt: true }
+    select: { role: true, content: true, botType: true, confidence: true, answered: true, source: true, sources: true, createdAt: true }
   });
-  const headers = ['Time', 'Role', 'Bot', 'Source', 'Confidence', 'Answered', 'Message'];
+  const headers = ['Time', 'Role', 'Bot', 'Source', 'Confidence', 'Answered', 'Message', 'Answered from'];
   const data = messages.map((m) => [
     m.createdAt ? new Date(m.createdAt).toISOString() : '',
     m.role, m.botType || '', m.source === 'voice' ? 'voice' : 'text',
-    m.confidence ?? '', m.answered == null ? '' : (m.answered ? 'yes' : 'no'), m.content || ''
+    m.confidence ?? '', m.answered == null ? '' : (m.answered ? 'yes' : 'no'), m.content || '',
+    sourcesText(m.sources)
   ]);
   sendCsv(res, `conversation-${session.id}.csv`, rowsToCsv(headers, data));
 });
@@ -1600,21 +1725,55 @@ router.get('/sessions/:sessionId/export.csv', async (req, res) => {
 // the question that led to it, the gaps to fill in the documents. A reply is
 // weak when it went through retrieval (confidence is set; greetings and
 // handoff actions have none) and either
-//   - its confidence is below IMPROVEMENT_CONFIDENCE_BELOW (25%), or
+//   - its confidence is below IMPROVEMENT_CONFIDENCE_BELOW (40%, the answer
+//     line on the keyword + meaning scale) and it was scored on that scale
+//     (written on or after CONFIDENCE_SCALE_SINCE), or
 //   - the bot gave no knowledge-base answer (answered false): the gate's
-//     fallback, a handoff, or "rephrase that" — whatever its score.
-// Not a higher cut-off: engine/confidence.js scores ordinary, correct answers
-// at 33-50%, so e.g. 60% would list nearly every good answer. Both bots
-// unless botType is given; most recent weak reply first.
+//     fallback, a handoff, or "rephrase that" — whatever its score —
+// and it isn't an off-topic reply (missReason 'off_topic'). A reply with a
+// recorded miss reason (no_answer / outage / budget) always counts. Not a higher
+// cut-off: calibrated answerable questions score 45%+ (typically ~80%), so a
+// higher line would start listing good answers. Both bots unless botType is
+// given; most recent weak reply first.
 //
 // GET /improvements?botType=all|sales|support&page=0 — 20 sessions per page.
 const IMPROVEMENTS_PAGE = 20;
 const MAX_WEAK_ANSWERS = 10; // per session, most recent kept
+// 40%: the same answer line the bots use (engine/confidence.js bands), so a
+// reply under it counts as weak on either bot. Off-topic replies
+// (missReason 'off_topic', below the 30% off-topic line or flagged by the
+// relevance check) are never a gap in the company's documents: left out.
 const improvementBelow = () => {
   const n = Number(process.env.IMPROVEMENT_CONFIDENCE_BELOW);
-  return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.25;
+  return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.4;
 };
-const isWeak = (m, below) => m.confidence != null && (m.confidence < below || !m.answered);
+// A reply with a recorded miss reason (no_answer / outage / budget) is a gap
+// even without a confidence (outage replies from before it was stored).
+// 'partial': answered, but part of the question wasn't in the documents
+// (engine/promptBuilder.js MISSING_INFO) — the gap the confidence % can't see.
+const GAP_REASONS = ['no_answer', 'outage', 'budget', 'partial'];
+// The 40% line belongs to the blended keyword + meaning scale (engine/
+// confidence.js), live from Dec 1 2026. A score written before then is on the
+// old keyword-only scale, so the line says nothing about it: an older reply
+// is weak only by a miss reason or an unanswered turn, never by its number
+// alone. Set CONFIDENCE_SCALE_SINCE to the deploy time if it went live later.
+const DEFAULT_SCALE_SINCE = '2026-12-01T00:00:00Z';
+let scaleSinceWarned = false;
+const confidenceScaleSince = () => {
+  const raw = process.env.CONFIDENCE_SCALE_SINCE;
+  const at = new Date(raw || DEFAULT_SCALE_SINCE);
+  if (raw && !Number.isNaN(at.getTime())) return at;
+  if (raw && !scaleSinceWarned) {
+    scaleSinceWarned = true;
+    logger.warn(`[improvements] CONFIDENCE_SCALE_SINCE "${raw}" is not a date; using ${DEFAULT_SCALE_SINCE}`);
+  }
+  return new Date(DEFAULT_SCALE_SINCE);
+};
+const isWeak = (m, below, scaleSince) => m.missReason !== 'off_topic' && (
+  GAP_REASONS.includes(m.missReason) || (m.confidence != null && (
+    !m.answered || (m.confidence < below && new Date(m.createdAt) >= scaleSince)
+  ))
+);
 // createMany writes a turn's two rows with the same timestamp: on a tie the
 // visitor's message ('user') goes before the reply ('assistant').
 const CHRONOLOGICAL = [{ createdAt: 'asc' }, { role: 'desc' }];
@@ -1624,6 +1783,7 @@ router.get('/improvements', async (req, res) => {
   if (!botType.ok) return res.status(400).json({ error: `botType must be one of: all, ${LEAD_BOT_TYPES.join(', ')}` });
   const page = Math.min(500, Math.max(0, Number.parseInt(req.query.page, 10) || 0));
   const below = improvementBelow();
+  const scaleSince = confidenceScaleSince();
 
   const groups = await prisma.$queryRaw`
     WITH low AS (
@@ -1631,7 +1791,10 @@ router.get('/improvements', async (req, res) => {
              MAX(m."createdAt") AS "lastWeakAt"
       FROM "ChatMessage" m JOIN "ChatSession" s ON s.id = m."sessionId"
       WHERE s."tenantId" = ${req.tenant.id} AND m.role = 'assistant'
-        AND m.confidence IS NOT NULL AND (m.confidence < ${below} OR NOT m.answered)
+        AND m."missReason" IS DISTINCT FROM 'off_topic'
+        AND (m."missReason" IN (${Prisma.join(GAP_REASONS)})
+             OR (m.confidence IS NOT NULL AND (NOT m.answered
+                 OR (m.confidence < ${below} AND m."createdAt" >= ${scaleSince}))))
         ${botType.value ? Prisma.sql`AND m."botType" = ${botType.value}` : Prisma.empty}
       GROUP BY m."sessionId"
     )
@@ -1645,7 +1808,7 @@ router.get('/improvements', async (req, res) => {
     prisma.chatSession.findMany({ where: { id: { in: ids }, tenantId: req.tenant.id }, select: SESSION_FIELDS }),
     prisma.chatMessage.findMany({
       where: { sessionId: { in: ids } }, orderBy: CHRONOLOGICAL,
-      select: { id: true, sessionId: true, role: true, content: true, botType: true, confidence: true, answered: true, createdAt: true }
+      select: { id: true, sessionId: true, role: true, content: true, botType: true, confidence: true, answered: true, missReason: true, missingInfo: true, createdAt: true }
     }),
     leadsBySession(req.tenant.id, ids)
   ]) : [[], [], new Map()];
@@ -1655,19 +1818,21 @@ router.get('/improvements', async (req, res) => {
   const lastQuestion = new Map();
   for (const m of messages) {
     if (m.role === 'user') { lastQuestion.set(m.sessionId, m.content); continue; }
-    if (!isWeak(m, below)) continue;
+    if (!isWeak(m, below, scaleSince)) continue;
     if (botType.value && m.botType !== botType.value) continue;
     const list = weakBySession.get(m.sessionId) || [];
     list.push({
       id: m.id, question: lastQuestion.get(m.sessionId) || null, answer: m.content, confidence: m.confidence,
-      botType: m.botType, answered: m.answered, at: m.createdAt
+      // Why it missed (no_answer / outage / budget); null on older rows and on
+      // weak-but-answered replies. Lets the UI tell a content gap from an outage.
+      botType: m.botType, answered: m.answered, missReason: m.missReason || null, missingInfo: m.missingInfo || null, at: m.createdAt
     });
     weakBySession.set(m.sessionId, list.slice(-MAX_WEAK_ANSWERS));
   }
 
   const byId = new Map(sessions.map((s) => [s.id, s]));
   res.json({
-    below,
+    below, scaleSince,
     totalSessions: groups[0]?.totalSessions ?? 0,
     totalWeakAnswers: groups[0]?.totalWeakAnswers ?? 0,
     sessions: groups.filter((g) => byId.has(g.id)).map((g) => ({
@@ -1678,7 +1843,8 @@ router.get('/improvements', async (req, res) => {
   });
 });
 
-// Write (or rewrite) the summary now. Each one is an LLM call billed to the tenant.
+// Write (or rewrite) the summary now: the "Summarize with AI" button beside a
+// chat in Conversations. Each one is an LLM call billed to the tenant.
 router.post('/sessions/:sessionId/summarize', async (req, res) => {
   const session = await prisma.chatSession.findFirst({ where: { id: req.params.sessionId, tenantId: req.tenant.id }, select: { id: true } });
   if (!session) return res.status(404).json({ error: 'Session not found' });
@@ -1780,7 +1946,7 @@ router.get('/notifications', async (req, res) => {
   const tenant = await prisma.tenant.findUnique({
     where: { id: req.tenant.id }, select: { id: true, teamEmail: true, signupEmail: true }
   });
-  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant), lowConfidenceBelow: lowConfidenceBelow() });
+  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant) });
 });
 
 // Body: { teamEmail: "a@x.com, b@x.com" | "" }
@@ -1790,18 +1956,21 @@ router.patch('/notifications', async (req, res) => {
   const tenant = await prisma.tenant.update({
     where: { id: req.tenant.id }, data: { teamEmail: parsed.value }, select: { id: true, teamEmail: true, signupEmail: true }
   });
-  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant), lowConfidenceBelow: lowConfidenceBelow() });
+  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant) });
 });
 
 // All-time totals plus the per-bot breakdown (services/usageStats.js):
 // byBot.support / byBot.sales / byBot.other, each with questions, AI answers,
 // cache hits, tokens, cost, cache savings and 7-day burn.
 router.get('/usage', async (req, res) => {
-  const [breakdownFor, conversations] = await Promise.all([
+  const [breakdownFor, countsFor] = await Promise.all([
     usageBreakdowns([req.tenant.id]),
-    prisma.chatSession.count({ where: { tenantId: req.tenant.id } })
+    conversationCounts([req.tenant.id])
   ]);
-  const { totals, ...byBot } = breakdownFor(req.tenant.id);
+  const { totals, ...usageByBot } = breakdownFor(req.tenant.id);
+  const convos = countsFor(req.tenant.id);
+  const conversations = convos.total;
+  const byBot = Object.fromEntries(Object.entries(usageByBot).map(([bot, u]) => [bot, { ...u, conversations: convos[bot] || 0 }]));
   res.json({
     calls: totals.aiAnswers, // real LLM calls; cache hits are counted separately
     cacheHits: totals.cacheHits,
@@ -1833,8 +2002,10 @@ router.get('/usage/daily', async (req, res) => {
     q AS (SELECT (m."createdAt" AT TIME ZONE 'UTC')::date AS day, COUNT(*)::int AS n
           FROM "ChatMessage" m JOIN "ChatSession" s ON s.id = m."sessionId"
           WHERE s."tenantId" = ${tenantId} AND m.role = 'user' GROUP BY 1),
-    c AS (SELECT ("startedAt" AT TIME ZONE 'UTC')::date AS day, COUNT(*)::int AS n
-          FROM "ChatSession" WHERE "tenantId" = ${tenantId} GROUP BY 1),
+    c AS (SELECT ("startedAt" AT TIME ZONE 'UTC')::date AS day, COUNT(*)::int AS n,
+                 COUNT(*) FILTER (WHERE "botType" = 'support')::int AS support_n,
+                 COUNT(*) FILTER (WHERE "botType" = 'sales')::int AS sales_n
+          FROM "ChatSession" WHERE "tenantId" = ${tenantId} AND "messageCount" > 0 GROUP BY 1),
     u AS (SELECT ("createdAt" AT TIME ZONE 'UTC')::date AS day,
                  COUNT(*) FILTER (WHERE NOT "cacheHit")::int AS n,
                  COUNT(*) FILTER (WHERE "cacheHit")::int AS hits,
@@ -1851,6 +2022,7 @@ router.get('/usage/daily', async (req, res) => {
           FROM "SupportTicket" WHERE "tenantId" = ${tenantId} GROUP BY 1)
     SELECT to_char(d.day, 'YYYY-MM-DD') AS date,
            COALESCE(q.n, 0) AS questions, COALESCE(c.n, 0) AS conversations,
+           COALESCE(c.support_n, 0) AS "supportConversations", COALESCE(c.sales_n, 0) AS "salesConversations",
            COALESCE(u.n, 0) AS "aiAnswers", COALESCE(u.hits, 0) AS "cacheHits",
            COALESCE(u.tokens, 0) AS tokens, COALESCE(u.cost, 0) AS "costUsd", COALESCE(t.n, 0) AS tickets,
            COALESCE(u.support_n, 0) AS "supportAnswers", COALESCE(u.sales_n, 0) AS "salesAnswers",
@@ -1859,6 +2031,15 @@ router.get('/usage/daily', async (req, res) => {
     FROM d LEFT JOIN q USING (day) LEFT JOIN c USING (day) LEFT JOIN u USING (day) LEFT JOIN t USING (day)
     ORDER BY d.day`;
   res.json({ days, series: rows });
+});
+
+// GET /usage/traffic?days=7|30&bot=sales|support&tz=<IANA> — "When visitors
+// chat": visitor questions by weekday × hour in the company's business
+// timezone (else the browser's `tz`, else UTC). Counts only
+// (services/trafficInsights.js).
+router.get('/usage/traffic', async (req, res) => {
+  const { days, bot } = parseTrafficQuery(req.query);
+  res.json(await getTraffic(req.tenant.id, { days, bot, tz: typeof req.query.tz === 'string' ? req.query.tz : null }));
 });
 
 // Wrapped here, not in app.js: this router is mounted inside other routers,

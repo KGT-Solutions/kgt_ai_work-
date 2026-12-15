@@ -14,6 +14,9 @@ const tenantChatSvc = require('../../src/services/tenantChat');
 const branding = require('../../src/services/branding');
 tenantChatSvc.handleChat = (req, res) => res.json({ answer: 'handler', sessionId: 's-handler' });
 branding.publicTheme = async () => ({ theme: null, companyName: 'Acme' });
+const connectFormSvc = require('../../src/services/connectForm');
+let formSubmits = 0;
+connectFormSvc.submitConnectForm = async () => { formSubmits++; return { ok: true, kind: 'ticket', sandbox: false }; };
 
 const prisma = require('../../src/lib/prisma');
 const { resetStore } = require('../../src/lib/sharedStore');
@@ -22,7 +25,9 @@ const { defaults } = require('../../src/services/guardrails');
 const router = require('../../src/routes/tenantChat.routes');
 
 const KEY = `tk_${'a'.repeat(48)}`;
-const TENANT = { id: 't1', slug: 'acme', active: true };
+// Plan entitlements on (grandfathered, migration 20261202090000): the image
+// toggle under test is the tenant's own preference (services/featureAccess.js).
+const TENANT = { id: 't1', slug: 'acme', active: true, entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true };
 let guardrails; // per-test config returned by prisma.tenantGuardrails.findUnique
 let server, base;
 
@@ -85,6 +90,44 @@ describe('per-device rate limit', () => {
   test('a tenant with no configured limit never rate-limits per device', async () => {
     guardrails = { ...defaults() }; // maxMessages/windowSeconds null
     for (let i = 0; i < 6; i++) assert.equal((await json(await chat({ query: 'hi', browserId: 'D' }))).body.answer, 'handler');
+  });
+});
+
+describe('per-device rate limit on the connect form', () => {
+  const submit = (body) => fetch(`${base}/api/v1/tenant-chat/acme/form`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-tenant-api-key': KEY },
+    body: JSON.stringify({ botType: 'support', email: 'v@example.com', message: 'help', ...body })
+  });
+  beforeEach(() => { formSubmits = 0; });
+
+  test('a device over its limit gets 429 + limitMessage and the form is not submitted', async () => {
+    guardrails = { ...defaults(), maxMessages: 2, windowSeconds: 60, limitMessage: 'Slow down please.' };
+    assert.equal((await submit({ browserId: 'F' })).status, 200);
+    assert.equal((await submit({ browserId: 'F' })).status, 200);
+    const limited = await json(await submit({ browserId: 'F' }));
+    assert.equal(limited.status, 429);
+    assert.equal(limited.body.error, 'Slow down please.', 'the widget shows body.error under the form');
+    assert.equal(formSubmits, 2);
+  });
+
+  test("shares /chat's bucket: chatting uses up the same device allowance", async () => {
+    guardrails = { ...defaults(), maxMessages: 2, windowSeconds: 60 };
+    await chat({ query: 'hi', browserId: 'G' });
+    await chat({ query: 'hi', browserId: 'G' });
+    assert.equal((await submit({ browserId: 'G' })).status, 429);
+    assert.equal(formSubmits, 0);
+  });
+
+  test('a new phone number on each submit is NOT a new device (the form phone is visitor-typed)', async () => {
+    guardrails = { ...defaults(), maxMessages: 1, windowSeconds: 60 };
+    assert.equal((await submit({ browserId: 'H', phone: '+1 555 0001' })).status, 200);
+    assert.equal((await submit({ browserId: 'H', phone: '+1 555 0002' })).status, 429);
+    assert.equal((await submit({ phone: '+1 555 0003' })).status, 200, 'no browserId: keyed on the IP alone, a separate bucket');
+    assert.equal((await submit({ phone: '+1 555 0004' })).status, 429, 'and a rotated phone does not escape it');
+  });
+
+  test('a tenant with no configured limit never rate-limits the form per device', async () => {
+    for (let i = 0; i < 4; i++) assert.equal((await submit({ browserId: 'I' })).status, 200);
   });
 });
 

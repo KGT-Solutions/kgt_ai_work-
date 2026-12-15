@@ -6,7 +6,7 @@ import { api, clientWorkspace, setToken } from '../../lib/api';
 import { Logo, Skeleton, cx } from '../ui';
 import { useToast } from '../ui/toast';
 import {
-  IconBuilding, IconBot, IconChart, IconDocs, IconGlobe, IconInbox, IconKey, IconLayers, IconLock, IconLogout, IconMail, IconOverview, IconPencil, IconPlus, IconSidebar, IconSpark, IconTicket, IconX
+  IconBuilding, IconBot, IconChart, IconChat, IconDocs, IconGlobe, IconInbox, IconKey, IconLayers, IconLock, IconLogout, IconMail, IconOverview, IconPencil, IconPlus, IconSidebar, IconSpark, IconTicket, IconX
 } from '../ui/icons';
 
 // Signed-in shell for both audiences. It confirms the session before
@@ -31,6 +31,7 @@ const AUDIENCES = {
       { href: '/dashboard/guardrails', label: 'Guardrails', icon: IconLock },
       { href: '/dashboard/tickets', label: 'Tickets', icon: IconTicket },
       { href: '/dashboard/leads', label: 'Leads & Summaries', icon: IconInbox },
+      { href: '/dashboard/conversations', label: 'Conversations', icon: IconChat },
       { href: '/dashboard/usage', label: 'Usage', icon: IconChart },
       { href: '/dashboard/smtp', label: 'Email settings', icon: IconMail },
       { href: '/dashboard/integrations', label: 'Integrations', icon: IconLayers }

@@ -29,7 +29,9 @@ const { runTenantChat } = require('../../src/services/tenantChat');
 let sharpPresent = true;
 try { require('sharp'); } catch { sharpPresent = false; }
 
-const TENANT = { id: 't-enf', slug: 'acme', name: 'Acme', active: true };
+// Plan entitlements on (grandfathered, migration 20261202090000): these tests are
+// about the tenant's own guardrails, not the paywall (services/featureAccess.js).
+const TENANT = { id: 't-enf', slug: 'acme', name: 'Acme', active: true, entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true };
 const PNG_1X1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 const relevant = { visionClassify: async () => JSON.stringify({ relevant: true, product_name: 'Thing', text: 'a thing' }) };
 

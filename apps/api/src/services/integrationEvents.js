@@ -22,6 +22,7 @@ const { logger } = require('../lib/logger');
 const EVENTS = Object.freeze([
   'lead.created',            // a visitor left their email (services/leads.js captureLead)
   'ticket.created',          // a chat escalated to a human-handled ticket (engine/ticketing.js)
+  'ticket.contact_added',    // a support visitor left their email on a ticket (services/leads.js ensureSupportContact)
   'chat.session.completed'   // a conversation was summarized / wrapped up (services/chatSessions.js, services/leads.js)
 ]);
 

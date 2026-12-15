@@ -4,13 +4,19 @@ const { generateAnswer, isLlmConfigured, formatAttempts } = require('../engine/l
 const { logUsage } = require('../engine/usageTracking');
 const { buildSummaryPrompt, cleanSummary, scheduleLeadSummary, loadTranscript } = require('./leads');
 
-// Session-wise conversation summaries: every conversation with a bot gets an
-// AI summary (intent, questions asked, outcome) for the dashboard's Sessions
-// view, not only the ones where the visitor left an email.
+// Conversation summaries (intent, questions asked, outcome), shown beside each
+// chat in the dashboard's Conversations section.
 //
-// When: the widget has no reliable "chat over" signal, so a conversation is
-// summarized once it has been idle SESSION_SUMMARY_IDLE_SEC (2 min), or right
-// away when the widget reports the page closed (POST /session/end). A worker
+// On demand by default: a summary is written only when someone clicks
+// "Summarize with AI" on a chat (POST /sessions/:id/summarize), so the tenant
+// pays for the conversations they actually want summarized, not for every
+// chat. Leads are the exception: services/leads.js still summarizes a chat
+// that produced a lead straight away, because the team's lead alert email,
+// the CRM note and the lead.created webhook carry that summary.
+//
+// SESSION_AUTO_SUMMARY=true brings back the old automatic mode: a conversation
+// is summarized once it has been idle SESSION_SUMMARY_IDLE_SEC (2 min), or
+// right away when the widget reports the page closed (POST /session/end). A worker
 // (startSessionSummaryWorker, run by server.js) sweeps the database every
 // SESSION_SUMMARY_SWEEP_SEC for idle conversations whose summary is missing
 // or older than their last message, so nothing depends on in-memory timers
@@ -35,6 +41,8 @@ const MIN_MESSAGES = 2;
 // call time, like the knobs in services/teamAlerts.js, so it isn't frozen by
 // whichever module happened to load first.
 const leaseMs = () => Number(process.env.SESSION_SUMMARY_LEASE_MIN || 10) * 60 * 1000;
+// Off unless SESSION_AUTO_SUMMARY=true. Read at call time, like leaseMs.
+const autoSummaryEnabled = () => String(process.env.SESSION_AUTO_SUMMARY || '').toLowerCase() === 'true';
 
 // sessionId -> { rerun } while a summary is being written, as in leads.js:
 // a request mid-run queues exactly one more run. This only coalesces work
@@ -116,9 +124,11 @@ async function summarizeSession(sessionId) {
     const summary = cleanSummary(text);
     if (!summary) return fail('the model returned an empty summary');
     const done = await finish({ summary, summaryStatus: 'ready' });
-    // Announce the wrapped-up conversation to the tenant's outbound integrations
-    // (webhooks / Google Sheets, Feature 8). Fire-and-forget; never blocks the sweep.
-    emitSessionCompleted(session.tenantId, { sessionId, botType, summary });
+    // Automatic mode announces the wrapped-up conversation, summary included, to
+    // the tenant's outbound integrations (webhooks / Google Sheets, Feature 8).
+    // On demand, endSession already announced it when the page closed, so a
+    // summary asked for later doesn't fire the event a second time.
+    if (autoSummaryEnabled()) emitSessionCompleted(session.tenantId, { sessionId, botType, summary });
     return done;
   } catch (err) {
     return fail(err.attempts ? formatAttempts(err.attempts) : err.message);
@@ -147,8 +157,10 @@ function runSessionSummary(sessionId) {
 }
 
 /**
- * The widget reports the page closed: mark the conversation ended and
- * summarize it now rather than after the idle delay.
+ * The widget reports the page closed: mark the conversation ended. In
+ * automatic mode it is also summarized now; on demand (the default) no AI
+ * call is made and the conversation is announced to the tenant's
+ * integrations without a summary.
  * @returns {Promise<boolean>} false when there's no such session for this tenant
  */
 async function endSession({ tenantId, sessionId }) {
@@ -158,6 +170,15 @@ async function endSession({ tenantId, sessionId }) {
   if (!count) {
     // Already ended, or not this tenant's: only the former is a real session.
     return !!(await prisma.chatSession.findFirst({ where: { id: sessionId, tenantId }, select: { id: true } }));
+  }
+  if (!autoSummaryEnabled()) {
+    const session = await prisma.chatSession.findFirst({
+      where: { id: sessionId, tenantId }, select: { botType: true, messageCount: true }
+    }).catch(() => null);
+    if (session && (session.messageCount ?? 0) >= MIN_MESSAGES) {
+      emitSessionCompleted(tenantId, { sessionId, botType: session.botType || null, summary: null });
+    }
+    return true;
   }
   // An automatic trigger, so it yields to whoever already holds the lease —
   // that instance is writing this conversation's summary right now.
@@ -263,6 +284,7 @@ module.exports = {
   claimSession,
   sweep,
   startSessionSummaryWorker,
+  autoSummaryEnabled,
   SUMMARY_IDLE_MS,
   MIN_MESSAGES,
   leaseMs

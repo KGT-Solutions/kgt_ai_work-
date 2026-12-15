@@ -33,15 +33,13 @@ describe('multilingual copy: small talk follows the selected language', () => {
   });
 });
 
-describe('multilingual copy: handoff / lead-capture prompts follow the language', () => {
-  test('ask-email and demo prompts are Hindi under the Hindi selector', () => {
+describe('multilingual copy: handoff / connect-form prompts follow the language', () => {
+  test('offer-form, demo and human prompts are Hindi under the Hindi selector', () => {
     for (const profile of [support, sales]) {
-      assert.match(profile.handoffCopy('hi').askEmail, DEVANAGARI);
+      assert.match(profile.handoffCopy('hi').offerForm, DEVANAGARI);
       assert.match(profile.handoffCopy('hi').demo, DEVANAGARI);
-      assert.match(profile.handoffCopy('hi').thanks('a@b.com'), DEVANAGARI);
-      // The email itself is preserved verbatim inside the Hindi sentence.
-      assert.match(profile.handoffCopy('hi').thanks('a@b.com'), /a@b\.com/);
-      assert.doesNotMatch(profile.handoffCopy('en').askEmail, DEVANAGARI);
+      assert.match(profile.handoffCopy('hi').human, DEVANAGARI);
+      assert.doesNotMatch(profile.handoffCopy('en').offerForm, DEVANAGARI);
     }
   });
 });

@@ -68,6 +68,15 @@ const keys = {
   // product turn, so a follow-up like "link as well" can carry them forward
   // (services/tenantChat.js). Scoped by tenant + session; expires on its own.
   productContext: (tenantId, sessionId) => `pc:${tenantId}:${sessionId}`,
+  // The form gate's per-session memory (engine/formGate.js). `connectFormMisses`
+  // holds the running count of on-topic knowledge-gap misses so a further gap
+  // can auto-offer the form on the 2nd miss; `connectFormOffered` is set once the
+  // bot has offered on its own, so it doesn't nag the same visitor again. Both
+  // are scoped by tenant + session and expire on their own. An explicit "talk to
+  // a human" request still opens the form regardless — these only pace the bot's
+  // own offers.
+  connectFormMisses: (tenantId, sessionId) => `cfm:${tenantId}:${sessionId}`,
+  connectFormOffered: (tenantId, sessionId) => `cfo:${tenantId}:${sessionId}`,
   // Bumped by every Theme Studio write, so each replica's cached widget theme
   // (services/branding.js publicTheme) is dropped on the next request.
   brandingGeneration: (tenantId) => `bg:${tenantId}`,

@@ -152,28 +152,55 @@ run_backup() {
   fi
 }
 
-# Seconds from now until the next BACKUP_HOUR_UTC:00 (UTC). Uses GNU date's
-# %-H/%-M/%-S (no leading zeros) so POSIX arithmetic never reads "08"/"09" as a
-# bad octal literal. BACKUP_HOUR_UTC is already a validated 0-23 integer.
-seconds_until_run() {
-  now_h="$(date -u +%-H)"; now_m="$(date -u +%-M)"; now_s="$(date -u +%-S)"
-  now_secs=$(( now_h * 3600 + now_m * 60 + now_s ))
-  target_secs=$(( BACKUP_HOUR_UTC * 3600 ))
-  diff=$(( target_secs - now_secs ))
-  [ "$diff" -le 0 ] && diff=$(( diff + 86400 ))
-  echo "$diff"
+# Epoch seconds of the most recent BACKUP_HOUR_UTC:00 UTC that has already
+# passed. Unix time has no leap seconds, so every UTC day starts on a multiple
+# of 86400. BACKUP_HOUR_UTC is already a validated 0-23 integer.
+last_slot() {
+  now="$(date -u +%s)"
+  slot=$(( now - now % 86400 + BACKUP_HOUR_UTC * 3600 ))
+  [ "$now" -lt "$slot" ] && slot=$(( slot - 86400 ))
+  echo "$slot"
 }
+
+# Why the loop wakes every CHECK_SECONDS instead of sleeping until 02:00: a long
+# `sleep` counts time the machine is running, not wall-clock time. On a laptop
+# or Docker on WSL/macOS, a sleeping or paused host stops that count, so a
+# 22-hour sleep could take days and the daily backup silently slipped (seen
+# 2026-11: one dump in 4 days). Comparing against the real clock each minute
+# runs a missed window as soon as the host is back. Several missed windows
+# give one catch-up dump, not a burst.
+CHECK_SECONDS="${BACKUP_CHECK_SECONDS:-60}"
+case "$CHECK_SECONDS" in ''|*[!0-9]*|0) CHECK_SECONDS=60 ;; esac
+RETRY_SECONDS=3600 # after a failed scheduled dump, try again in an hour, not tomorrow
 
 log "backup sidecar started — daily at ${BACKUP_HOUR_UTC}:00 UTC, retention ${BACKUP_RETENTION_DAYS}d, dir ${BACKUP_DIR}"
 
+# The window that is already covered: the on-start dump covers the latest one;
+# with BACKUP_ON_START=false the first scheduled run is the next window.
+done_slot="$(last_slot)"
 if [ "$(lc "$BACKUP_ON_START")" = "true" ]; then
   log "BACKUP_ON_START=true — taking an initial backup now."
   run_backup || log "initial backup failed; will retry on the daily schedule."
 fi
 
+retry_at=0
+announced=""
 while true; do
-  wait_s="$(seconds_until_run)"
-  log "next scheduled backup in ${wait_s}s (at ${BACKUP_HOUR_UTC}:00 UTC)."
-  sleep "$wait_s"
-  run_backup || log "scheduled backup failed; will retry at the next window."
+  slot="$(last_slot)"
+  now="$(date -u +%s)"
+  if [ "$slot" -gt "$done_slot" ] && [ "$now" -ge "$retry_at" ]; then
+    late=$(( now - slot ))
+    [ "$late" -gt 600 ] && [ "$retry_at" -eq 0 ] && log "running the ${BACKUP_HOUR_UTC}:00 UTC backup $(( late / 60 )) min late (the host was asleep, paused or stopped)."
+    if run_backup; then
+      done_slot="$slot"; retry_at=0
+    else
+      retry_at=$(( now + RETRY_SECONDS ))
+      log "scheduled backup failed; will retry in $(( RETRY_SECONDS / 60 )) min."
+    fi
+  fi
+  if [ "$announced" != "$done_slot" ]; then
+    log "next scheduled backup at ${BACKUP_HOUR_UTC}:00 UTC."
+    announced="$done_slot"
+  fi
+  sleep "$CHECK_SECONDS"
 done

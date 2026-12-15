@@ -74,7 +74,7 @@ async function getOrCreateCatalogDocId(tx, tenantId) {
   const existing = await tx.tenantDocument.findFirst({ where: { tenantId, title: CATALOG_TITLE }, select: { id: true } });
   if (existing) return existing.id;
   const doc = await tx.tenantDocument.create({
-    data: { tenantId, title: CATALOG_TITLE, content: catalogToMarkdown([]), category: CATEGORIES.CUSTOM_POLICY }
+    data: { tenantId, title: CATALOG_TITLE, content: catalogToMarkdown([]), category: CATEGORIES.CUSTOM_POLICY, origin: 'catalog', addedVia: 'catalog' }
   });
   return doc.id;
 }
@@ -99,7 +99,7 @@ async function replaceCatalog(tenantId, products) {
     await tx.productCatalog.deleteMany({ where: { tenantId, documentId: null } });
 
     const doc = await tx.tenantDocument.create({
-      data: { tenantId, title: CATALOG_TITLE, content: catalogToMarkdown(products), category: CATEGORIES.CUSTOM_POLICY }
+      data: { tenantId, title: CATALOG_TITLE, content: catalogToMarkdown(products), category: CATEGORIES.CUSTOM_POLICY, origin: 'catalog', addedVia: 'catalog' }
     });
     await tx.productCatalog.createMany({
       data: products.map((p) => ({

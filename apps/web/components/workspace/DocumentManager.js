@@ -5,6 +5,7 @@ import { WorkspaceTrainingCheck } from './TrainingCheckDrawer';
 import { Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, Segmented, Select, Skeleton, Spinner, Textarea, cx } from '../ui';
 import { useToast } from '../ui/toast';
 import { IconCheck, IconDocs, IconGlobe, IconPencil, IconSearch, IconTrash, IconUpload, IconX, IconAlert } from '../ui/icons';
+import { ORIGINS, OriginChip, OriginIcon, originDetail, originMeta, originOf, safeHref } from './DocSource';
 
 // Knowledge for one tenant: drag-and-drop uploads with live per-file status,
 // write/paste entries, website import, and the document list. Works through
@@ -18,12 +19,25 @@ const CRAWL_CONSENT_TEXT =
   'I am an authorized representative and legally permit the KGT Solutions AI crawler to access and extract content from this domain.';
 
 
-export default function DocumentManager({ ws, audience }) {
+// Filter by where the knowledge came from (TenantDocument.origin). 'unknown' =
+// added before source tracking and not yet labelled.
+const SOURCE_FILTERS = [
+  { id: 'website', label: 'Website' },
+  { id: 'file', label: 'Documents' },
+  { id: 'written', label: 'Written by team' },
+  { id: 'catalog', label: 'Product catalog' },
+  { id: 'unknown', label: 'Not labelled' }
+];
+const sourceKey = (d) => originOf(d) || 'unknown';
+
+export default function DocumentManager({ ws, audience, initialMode = null, prefillQuestion = '', focusDocId = null }) {
   const toast = useToast();
   const [docs, setDocs] = useState(null);
   const [filter, setFilter] = useState('ALL');
+  const [source, setSource] = useState('ALL');
   const [query, setQuery] = useState('');
-  const [mode, setMode] = useState('upload');
+  // Deep-linked from Improvements → Edit: open straight into "write" or "upload".
+  const [mode, setMode] = useState(['upload', 'write', 'website'].includes(initialMode) ? initialMode : 'upload');
 
   const load = async () => {
     try {
@@ -34,9 +48,29 @@ export default function DocumentManager({ ws, audience }) {
   };
   useEffect(() => { load(); }, [ws]);
 
+  // A deep-link's mode can arrive after mount (router hydration on a hard load
+  // or refresh of /dashboard/documents?mode=…), so adopt it when it appears. A
+  // manual Segmented change isn't undone — initialMode (from the URL) is
+  // unchanged then, so this effect doesn't re-fire.
+  useEffect(() => {
+    if (['upload', 'write', 'website'].includes(initialMode)) setMode(initialMode);
+  }, [initialMode]);
+
+  // Opened from a transcript's "Answered from" link: show that document even if
+  // a filter or search would hide it.
+  useEffect(() => {
+    if (!focusDocId) return;
+    setFilter('ALL');
+    setSource('ALL');
+    setQuery('');
+  }, [focusDocId]);
+
   const q = query.trim().toLowerCase();
   const visible = (docs || []).filter((d) => (filter === 'ALL' || d.category === filter) &&
-    (!q || d.title.toLowerCase().includes(q) || d.content.toLowerCase().includes(q)));
+    (source === 'ALL' || sourceKey(d) === source) &&
+    (!q || d.title.toLowerCase().includes(q) || d.content.toLowerCase().includes(q) ||
+      (d.sourceFile || '').toLowerCase().includes(q) || (d.authorName || '').toLowerCase().includes(q) || (d.sourceUrl || '').toLowerCase().includes(q)));
+  const sourceCount = (id) => (docs || []).filter((d) => sourceKey(d) === id).length;
 
   return (
     <div className="space-y-6">
@@ -46,7 +80,7 @@ export default function DocumentManager({ ws, audience }) {
             options={[{ value: 'upload', label: 'Upload files' }, { value: 'write', label: 'Write' }, { value: 'website', label: 'Website' }]} />} />
         <div className="p-5">
           {mode === 'upload' && <UploadZone ws={ws} onAdded={load} />}
-          {mode === 'write' && <WriteEntry ws={ws} onAdded={load} />}
+          {mode === 'write' && <WriteEntry key={prefillQuestion || 'write'} ws={ws} onAdded={load} prefill={prefillQuestion} fromImprovement={!!prefillQuestion} />}
           {mode === 'website' && <WebsiteImport ws={ws} audience={audience} onAdded={load} />}
         </div>
       </Card>
@@ -64,10 +98,33 @@ export default function DocumentManager({ ws, audience }) {
           </div>
           <div className="relative sm:w-64">
             <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-3" />
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search documents" className="pl-9" aria-label="Search documents" />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search title, file, author, link" className="pl-9" aria-label="Search documents" />
           </div>
         </div>
-        <div className="flex flex-wrap gap-1.5 px-5 pt-4">
+        {/* Where each piece of knowledge came from. */}
+        <div className="flex flex-wrap items-center gap-1.5 px-5 pt-4" role="group" aria-label="Filter by source">
+          <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-fg-3">Source</span>
+          <button type="button" onClick={() => setSource('ALL')} aria-pressed={source === 'ALL'}
+            className={cx('rounded-full border px-3 py-1 text-xs font-medium transition',
+              source === 'ALL' ? 'border-brand-400/40 bg-brand-400/10 text-brand-100' : 'border-white/10 text-fg-3 hover:text-fg-2')}>
+            All <span className="tabular-nums text-fg-3">{(docs || []).length}</span>
+          </button>
+          {SOURCE_FILTERS.map((s) => {
+            const n = sourceCount(s.id);
+            if (!n && s.id === 'unknown') return null; // only while unlabelled ones exist
+            const m = originMeta(s.id === 'unknown' ? null : s.id);
+            const Icon = m.icon;
+            return (
+              <button key={s.id} type="button" onClick={() => setSource(s.id)} aria-pressed={source === s.id}
+                className={cx('inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition',
+                  source === s.id ? m.chip : 'border-white/10 text-fg-3 hover:text-fg-2')}>
+                <Icon className={cx('h-3.5 w-3.5', source === s.id ? '' : m.tone)} />
+                {s.label} <span className="tabular-nums text-fg-3">{n}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap gap-1.5 px-5 pt-3">
           {[{ id: 'ALL', short: 'All' }, ...DOC_CATEGORIES].map((c) => {
             const n = c.id === 'ALL' ? (docs || []).length : (docs || []).filter((d) => d.category === c.id).length;
             return (
@@ -88,7 +145,7 @@ export default function DocumentManager({ ws, audience }) {
             </EmptyState>
           ) : (
             <ul className="divide-y divide-white/[0.05] overflow-hidden rounded-xl border border-white/[0.06]">
-              {visible.map((d) => <DocumentRow key={d.id} ws={ws} doc={d} onChanged={load} />)}
+              {visible.map((d) => <DocumentRow key={d.id} ws={ws} doc={d} onChanged={load} focused={d.id === focusDocId} />)}
             </ul>
           )}
         </div>
@@ -190,10 +247,14 @@ function UploadZone({ ws, onAdded }) {
 }
 
 // ── Write or paste an entry
-function WriteEntry({ ws, onAdded }) {
+function WriteEntry({ ws, onAdded, prefill = '', fromImprovement = false }) {
   const toast = useToast();
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
+  // Prefill from a deep-link (Improvements → Edit → Text): seed the heading with
+  // the unanswered question so the user only writes the answer underneath. The
+  // parent keys this component by the question, so a different question remounts
+  // it and re-seeds cleanly, while typing within one question is preserved.
+  const [title, setTitle] = useState(prefill ? prefill.slice(0, 120) : '');
+  const [content, setContent] = useState(prefill ? `## ${prefill}\n\n` : '');
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -205,7 +266,8 @@ function WriteEntry({ ws, onAdded }) {
     setBusy(true);
     setProblem('');
     try {
-      await ws.createDocument({ title: title.trim(), content, category });
+      // Recorded as "Written by <you>"; a fix for an Improvements gap says so.
+      await ws.createDocument({ title: title.trim(), content, category, ...(fromImprovement ? { addedVia: 'improvement' } : {}) });
       toast.success(`“${title.trim()}” added to ${categoryLabel(category)}.`);
       setTitle('');
       setContent('');
@@ -281,20 +343,58 @@ function WebsiteImport({ ws, audience, onAdded }) {
   );
 }
 
+// ── Where one document came from, under its content when expanded.
+const VIA_LABEL = {
+  write: 'Typed in the Write tab', ticket: 'Answer to a support ticket', improvement: 'Fix for an unanswered question (Improvements)',
+  upload: 'File upload', crawl: 'Website import', signup: 'Added during signup', sync: 'Website sync', catalog: 'Product catalog'
+};
+function SourceDetails({ doc, origin }) {
+  const rows = [
+    ['Source', <OriginChip key="o" origin={origin} label={origin ? undefined : 'Not labelled — set it with Edit'} />],
+    origin === 'website' && doc.sourceUrl && ['Page', !safeHref(doc.sourceUrl) ? doc.sourceUrl : <a key="u" href={safeHref(doc.sourceUrl)} target="_blank" rel="noreferrer noopener" className="break-all text-brand-300 hover:underline">{doc.sourceUrl}</a>],
+    doc.sourceFile && ['File', doc.sourceFile],
+    doc.authorName && [origin === 'written' ? 'Written by' : 'Added by', doc.authorName],
+    doc.addedVia && VIA_LABEL[doc.addedVia] && ['How', VIA_LABEL[doc.addedVia]],
+    doc.createdAt && ['Added', new Date(doc.createdAt).toLocaleString()],
+    doc.updatedAt && doc.createdAt && new Date(doc.updatedAt) - new Date(doc.createdAt) > 60000 && ['Last edited', new Date(doc.updatedAt).toLocaleString()]
+  ].filter(Boolean);
+  return (
+    <dl className="mt-3 grid gap-x-4 gap-y-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] p-3 text-xs sm:grid-cols-[110px_1fr]">
+      {rows.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="text-fg-3">{k}</dt>
+          <dd className="min-w-0 text-fg-2">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 // ── One document: view, edit, delete
-function DocumentRow({ ws, doc, onChanged }) {
+function DocumentRow({ ws, doc, onChanged, focused = false }) {
   const toast = useToast();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(focused);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState({ title: doc.title, content: doc.content, category: doc.category || DEFAULT_CATEGORY, botScope: doc.botScope || DEFAULT_BOT_SCOPE });
+  const origin = originOf(doc);
+  const [draft, setDraft] = useState({ title: doc.title, content: doc.content, category: doc.category || DEFAULT_CATEGORY, botScope: doc.botScope || DEFAULT_BOT_SCOPE, origin: origin || '' });
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const rowRef = useRef(null);
+
+  // Opened from a transcript's "Answered from" link: expand and bring it into view.
+  useEffect(() => {
+    if (!focused) return;
+    setOpen(true);
+    rowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [focused]);
 
   const save = async () => {
     if (!draft.title.trim() || !draft.content.trim()) return toast.error('Title and content cannot be empty.');
     setBusy(true);
     try {
-      await ws.updateDocument(doc.id, { ...draft, title: draft.title.trim() });
+      const { origin: draftOrigin, ...rest } = draft;
+      // origin only when it changed (labelling an older document, or correcting one).
+      await ws.updateDocument(doc.id, { ...rest, title: draft.title.trim(), ...(draftOrigin && draftOrigin !== origin ? { origin: draftOrigin } : {}) });
       toast.success('Document updated.');
       setEditing(false);
       await onChanged();
@@ -320,15 +420,21 @@ function DocumentRow({ ws, doc, onChanged }) {
   const tone = { FAQ: 'blue', CORE_OVERVIEW: 'green', CUSTOM_POLICY: 'warning' }[doc.category] || 'neutral';
 
   return (
-    <li className="bg-white/[0.01]">
+    <li ref={rowRef} className={cx('bg-white/[0.01] transition', focused && 'bg-brand-400/[0.05] ring-1 ring-inset ring-brand-400/40')}>
       <div className="flex items-start gap-3 px-4 py-3">
+        <OriginIcon origin={origin} className="mt-0.5" />
         <button type="button" onClick={() => setOpen((o) => !o)} className="min-w-0 flex-1 text-left" aria-expanded={open}>
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate text-sm font-medium text-fg">{doc.title}</span>
             <Badge tone={tone}>{categoryLabel(doc.category)}</Badge>
+            <OriginChip origin={origin} />
             {doc.botScope && doc.botScope !== DEFAULT_BOT_SCOPE && <Badge tone={doc.botScope === 'SALES' ? 'green' : doc.botScope === 'SUPPORT' ? 'blue' : 'neutral'}>{botScopeLabel(doc.botScope)} bot{doc.botScope === 'BOTH' ? 's' : ''}</Badge>}
-            {doc.sourceUrl && <Badge><IconGlobe className="h-3 w-3" />Website</Badge>}
           </div>
+          {/* The source in one line: the page, the file, or who wrote it — and when. */}
+          <p className="mt-0.5 truncate text-[11.5px] text-fg-3">
+            <span className={originMeta(origin).tone}>{originDetail(doc)}</span>
+            {doc.createdAt && <span> · Added {new Date(doc.createdAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
+          </p>
           <p className="mt-1 line-clamp-1 text-xs text-fg-3">{doc.content.replace(/\s+/g, ' ').slice(0, 200)}</p>
         </button>
         <div className="flex shrink-0 items-center gap-1">
@@ -350,7 +456,7 @@ function DocumentRow({ ws, doc, onChanged }) {
         <div className="border-t border-white/[0.05] px-4 py-4">
           {editing ? (
             <div className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-[1fr_220px_180px]">
+              <div className="grid gap-3 sm:grid-cols-[1fr_200px_170px_170px]">
                 <Input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label="Title" />
                 <Select value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} aria-label="Section">
                   {DOC_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
@@ -358,6 +464,11 @@ function DocumentRow({ ws, doc, onChanged }) {
                 <Select value={draft.botScope} onChange={(e) => setDraft({ ...draft, botScope: e.target.value })} aria-label="Used by"
                   title={BOT_SCOPES.find((s) => s.id === draft.botScope)?.hint}>
                   {BOT_SCOPES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </Select>
+                {/* Where it came from — mainly to label documents added before source tracking. */}
+                <Select value={draft.origin} onChange={(e) => setDraft({ ...draft, origin: e.target.value })} aria-label="Source">
+                  {!origin && <option value="">Source: not labelled</option>}
+                  {Object.entries(ORIGINS).map(([id, m]) => <option key={id} value={id}>Source: {m.label}</option>)}
                 </Select>
               </div>
               <Textarea value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} className="min-h-[220px] font-mono text-[13px]" aria-label="Content" />
@@ -369,9 +480,7 @@ function DocumentRow({ ws, doc, onChanged }) {
           ) : (
             <pre className="max-h-72 overflow-auto whitespace-pre-wrap font-mono text-[12.5px] leading-relaxed text-fg-2">{doc.content}</pre>
           )}
-          {doc.sourceUrl && !editing && (
-            <a href={doc.sourceUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block text-xs text-brand-300 hover:underline">{doc.sourceUrl}</a>
-          )}
+          {!editing && <SourceDetails doc={doc} origin={origin} />}
         </div>
       )}
     </li>

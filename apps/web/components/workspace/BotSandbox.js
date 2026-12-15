@@ -3,6 +3,7 @@ import { Badge, Button, Card, Segmented, Spinner, cx } from '../ui';
 import { IconBolt, IconSend, IconShield, IconSpark } from '../ui/icons';
 import { ChatText } from '../ui/ChatText';
 import { botsFor } from '../../lib/botPreferences';
+import { AnswerSources } from './DocSource';
 
 // Side-by-side sandbox: one composer, the Support Bot and the Sales Bot
 // answering in their own panes. Runs through ws.chat, i.e. the signed-in
@@ -110,6 +111,12 @@ export default function BotSandbox({ ws, tenant }) {
   // Resolved after mount (never during SSR) to avoid a hydration mismatch.
   const [voiceSupported, setVoiceSupported] = useState(false);
   useEffect(() => { setVoiceSupported(!!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)); }, []);
+  // Plan-gated features: the test bot shows a control only when the tenant is
+  // entitled AND has it switched on — the same effective answer the live widget
+  // and the server enforce (services/featureAccess.js) — so the owner previews
+  // exactly what a website visitor gets. Starts hidden; revealed once loaded.
+  const [features, setFeatures] = useState({ imageUpload: false, voiceInput: false, speechToSpeech: false });
+  useEffect(() => { ws.getFeatures().then(setFeatures).catch(() => {}); }, [ws]);
   const { faqs, generating, regenerate } = useStarterFaqs(ws);
 
   const ask = async (bot, query, img) => {
@@ -295,7 +302,7 @@ export default function BotSandbox({ ws, tenant }) {
           const tailored = (lang === 'hi' && hiFaqs.length ? hiFaqs : faqs?.[bot.faqKey]) || [];
           const generic = lang === 'hi' ? bot.startersHi : bot.starters;
           return (
-            <BotPane key={bot.id} bot={bot} tenant={tenant} thread={threads[bot.id]} pending={pending[bot.id]}
+            <BotPane key={bot.id} ws={ws} bot={bot} tenant={tenant} thread={threads[bot.id]} pending={pending[bot.id]}
               starters={tailored.length ? tailored : generic} tailored={tailored.length > 0} generating={generating}
               dimmed={target !== 'both' && target !== bot.id} onStarter={(s) => { setTarget(bot.id); ask(bot.id, s); }}
               onFollowUp={(q) => ask(bot.id, q)} />
@@ -340,9 +347,11 @@ export default function BotSandbox({ ws, tenant }) {
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden"
               onChange={(e) => { handleFile(e.target.files?.[0]); e.target.value = ''; }} />
-            <button type="button" onClick={() => fileRef.current?.click()} disabled={!!voiceStatus} aria-label="Attach image" title="Attach image"
-              className="flex h-10 shrink-0 items-center rounded-lg border border-white/10 bg-panel-2/80 px-2.5 text-base transition hover:border-brand-400/60 disabled:opacity-40">📎</button>
-            {voiceSupported && (
+            {features.imageUpload && (
+              <button type="button" onClick={() => fileRef.current?.click()} disabled={!!voiceStatus} aria-label="Attach image" title="Attach image"
+                className="flex h-10 shrink-0 items-center rounded-lg border border-white/10 bg-panel-2/80 px-2.5 text-base transition hover:border-brand-400/60 disabled:opacity-40">📎</button>
+            )}
+            {voiceSupported && features.voiceInput && (
               <button type="button" onClick={() => (voiceStatus === 'listening' ? stopRecording() : startRecording())}
                 disabled={voiceStatus === 'transcribing'} aria-label="Voice input" title="Voice input"
                 aria-pressed={voiceStatus === 'listening'}
@@ -350,7 +359,7 @@ export default function BotSandbox({ ws, tenant }) {
                   voiceStatus === 'listening' ? 'animate-pulse border-rose-400/60 bg-rose-500/15' : 'border-white/10 bg-panel-2/80 hover:border-brand-400/60')}>
                 {voiceStatus === 'listening' ? '⏹' : '🎤'}</button>
             )}
-            {voiceSupported && (
+            {voiceSupported && features.speechToSpeech && (
               s2sStatus === 'choose' ? (
                 <span className="flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-panel-2/80 px-1.5 py-1 text-xs">
                   <button type="button" onClick={() => startS2s('en')} className="rounded-md px-2 py-1 text-fg-2 transition hover:bg-white/10">English</button>
@@ -390,7 +399,7 @@ export default function BotSandbox({ ws, tenant }) {
   );
 }
 
-function BotPane({ bot, tenant, thread, pending, starters, tailored, generating, dimmed, onStarter, onFollowUp }) {
+function BotPane({ ws, bot, tenant, thread, pending, starters, tailored, generating, dimmed, onStarter, onFollowUp }) {
   const scrollRef = useRef(null);
   useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' }); }, [thread, pending]);
   const Icon = bot.icon;
@@ -452,11 +461,17 @@ function BotPane({ bot, tenant, thread, pending, starters, tailored, generating,
               <div className={cx('rounded-2xl rounded-bl-md border px-3.5 py-2.5 text-sm leading-relaxed',
                 m.error ? 'whitespace-pre-wrap border-rose-400/25 bg-rose-500/10 text-rose-100' : 'border-white/[0.08] bg-panel-2/80 text-fg')}>
                 {m.error ? m.text : <ChatText text={m.text} />}
+                {/* Where this answer came from — shown to the team here, never to visitors. */}
+                {!m.error && <AnswerSources sources={m.meta?.sources} />}
               </div>
               {/* Rich product cards the API matched to this reply. */}
               {!m.error && m.meta?.products?.length > 0 && (
                 <ProductCards products={m.meta.products} onInquire={onFollowUp} />
               )}
+              {/* The in-chat connect form ("Book consultancy" / "Raise a ticket"),
+                  same as the embedded widget. Submitting here is a sandbox test —
+                  it's validated but writes nothing. */}
+              {!m.error && m.meta?.form && <SandboxConnectForm ws={ws} form={m.meta.form} />}
               {/* Chips only under the latest reply, and not while the next one is on its way. */}
               {i === thread.length - 1 && !pending && (
                 <FollowUpChips questions={m.meta?.followUps} tone={bot.tone} onPick={onFollowUp} />
@@ -555,6 +570,79 @@ function ProductCards({ products, onInquire }) {
         </div>
       ))}
     </div>
+  );
+}
+
+// The in-chat connect form the bot offers on a handoff — "Book consultancy"
+// (sales) / "Raise a ticket" (support) — rendered in the dashboard tester so
+// owners can see and try it, exactly as the embedded widget shows it. The title
+// sits in a light-bordered pill. Submitting goes to the sandbox endpoint
+// (ws.chatForm): it's validated like the real one but writes nothing — no lead,
+// no ticket, no email — so testing leaves no trace.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function SandboxConnectForm({ ws, form }) {
+  const [open, setOpen] = useState(false); // collapsed behind a button until tapped
+  const [values, setValues] = useState({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(null); // the sandbox result once submitted
+  const fields = form?.fields || [];
+  const val = (name) => String(values[name] || '').trim();
+
+  if (!done && !open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)}
+        className="mt-2 self-start rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2 text-[13px] font-semibold text-fg transition hover:border-brand-400/60 hover:bg-white/[0.08]">
+        {form.title}
+      </button>
+    );
+  }
+
+  if (done) {
+    const noun = done.kind === 'consultancy' ? 'a lead' : 'a ticket';
+    return (
+      <div className="mt-2 rounded-xl border border-green-400/25 bg-green-400/[0.07] px-3.5 py-2.5 text-[13px] text-green-100">
+        Test submission received. In the live widget this would create {noun}, alert your team and email the visitor — here nothing was saved.
+      </div>
+    );
+  }
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    const email = val('email');
+    const message = val('message');
+    if (!email || !EMAIL_RE.test(email) || !message) { setError('Please fill in the required fields.'); return; }
+    setBusy(true);
+    try {
+      const res = await ws.chatForm({ botType: form.botType, name: val('name'), email, phone: val('phone'), message });
+      setDone(res || { kind: form.kind });
+    } catch (err) {
+      setError(err.message || 'Could not submit. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="mt-2 flex flex-col gap-2.5 rounded-xl border border-white/[0.08] bg-panel-2/60 p-3">
+      <span className="self-start rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1 text-[13px] font-semibold text-fg">{form.title}</span>
+      {fields.map((f) => (
+        <label key={f.name} className="flex flex-col gap-1">
+          <span className="text-[11.5px] font-medium text-fg-2">{f.label}{!f.required && <span className="font-normal text-fg-3"> (optional)</span>}</span>
+          {f.type === 'textarea' ? (
+            <textarea rows={2} value={values[f.name] || ''} onChange={(ev) => setValues((v) => ({ ...v, [f.name]: ev.target.value }))}
+              className="min-h-[52px] resize-y rounded-lg border border-white/10 bg-panel-2/80 px-3 py-2 text-sm text-fg placeholder:text-fg-3 focus:border-brand-400/60 focus:outline-none focus:ring-4 focus:ring-brand-400/10" />
+          ) : (
+            <input type={f.type === 'email' ? 'email' : f.type === 'tel' ? 'tel' : 'text'} value={values[f.name] || ''}
+              onChange={(ev) => setValues((v) => ({ ...v, [f.name]: ev.target.value }))}
+              className="h-9 rounded-lg border border-white/10 bg-panel-2/80 px-3 text-sm text-fg placeholder:text-fg-3 focus:border-brand-400/60 focus:outline-none focus:ring-4 focus:ring-brand-400/10" />
+          )}
+        </label>
+      ))}
+      {error && <p className="text-[11.5px] text-rose-300">{error}</p>}
+      <Button type="submit" variant="primary" loading={busy} className="self-start">{form.submitLabel || form.title}</Button>
+    </form>
   );
 }
 

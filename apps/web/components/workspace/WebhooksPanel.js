@@ -11,6 +11,7 @@ import { useToast } from '../ui/toast';
 const EVENT_LABELS = {
   'lead.created': 'New lead captured',
   'ticket.created': 'Ticket / escalation opened',
+  'ticket.contact_added': 'Support visitor left their email',
   'chat.session.completed': 'Conversation completed'
 };
 

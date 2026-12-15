@@ -6,6 +6,7 @@ import { Badge, Card, CardHeader, Segmented, Skeleton, cx } from '../ui';
 import { useToast } from '../ui/toast';
 import { IconArrowRight, IconBot, IconCheck, IconDocs, IconKey } from '../ui/icons';
 import { Stat } from './UsagePanel';
+import TrafficCard from './TrafficCard';
 import { WorkspaceTrainingCheck } from './TrainingCheckDrawer';
 import { DEFAULT_BOT_PREFERENCE, botPreferenceLabel } from '../../lib/botPreferences';
 
@@ -97,6 +98,8 @@ export default function Overview({ ws, tenant, base }) {
       </div>
 
       <ReadinessCard ws={ws} tenant={tenant} />
+
+      <TrafficCard ws={ws} tenant={tenant} />
 
       <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
         <Card>

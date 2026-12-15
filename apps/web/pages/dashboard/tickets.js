@@ -7,7 +7,7 @@ export default function TicketsPage() {
   const { ws } = useSession();
   return (
     <>
-      <PageHeader title="Tickets" description="Questions your bots handed off instead of guessing." />
+      <PageHeader title="Tickets" description="Support requests from your Support bot that need a person to follow up." />
       <div className="space-y-5">
         <EscalationSettings ws={ws} />
         <TicketsList ws={ws} />

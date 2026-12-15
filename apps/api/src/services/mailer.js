@@ -3,7 +3,7 @@ const { logger } = require('../lib/logger');
 
 // Transactional email: password-reset codes, the visitor's lead
 // confirmation, and alerts to a tenant's own team (services/teamAlerts.js:
-// new lead, low-confidence answer, handoff). Transports, first one
+// new lead, handoff, new ticket). Transports, first one
 // configured wins:
 //   1. SMTP via nodemailer, when SMTP_HOST is set (Microsoft 365);
 //   2. Resend's HTTP API, when RESEND_API_KEY and a sender are set (kept so
