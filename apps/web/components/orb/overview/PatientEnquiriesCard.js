@@ -16,7 +16,7 @@ function LegendSwatch({ dashed }) {
 export default function PatientEnquiriesCard({ value, delta, chartData, chartSeries, daySummary = [], stats = [] }) {
   return (
     <Card
-      title="Patient enquiries"
+      title="Questions per day"
       headerRight={
         <div className="flex items-center gap-4">
           {chartSeries.map((s) => (
@@ -27,7 +27,12 @@ export default function PatientEnquiriesCard({ value, delta, chartData, chartSer
         </div>
       }
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Top row commented out — repurposed as "Questions per day" (chart only).
+          - Headline figure + delta (208 · ↑17.5%) removed (no headline number).
+          - Day-summary chip removed: its Enquiries/Booked/Last-week fields are NOT
+            API-backed ("Booked" has no source). To be wired later as a questions-
+            based summary from ws.getDailyUsage. See ORB_INTEGRATION_DECISIONS.md. */}
+      {/* <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="orb-display text-orb-ink">{value}</span>
           {delta && <Pill tone={delta.tone || 'neutral'}>{delta.label}</Pill>}
@@ -42,13 +47,15 @@ export default function PatientEnquiriesCard({ value, delta, chartData, chartSer
             ))}
           </div>
         )}
-      </div>
+      </div> */}
 
-      <div className="mt-4">
+      <div>
         <OrbLineChart data={chartData} series={chartSeries} xKey="x" height={240} />
       </div>
 
-      <div className="mt-4 grid grid-cols-3 gap-4 border-t border-orb-hairline pt-4">
+      {/* Booking funnel stats (Booked / Showed up / Per 1,000 visitors) commented
+          out — not part of "Questions per day". See ORB_INTEGRATION_DECISIONS.md */}
+      {/* <div className="mt-4 grid grid-cols-3 gap-4 border-t border-orb-hairline pt-4">
         {stats.map((s) => (
           <div key={s.label}>
             <p className="orb-small text-orb-secondary">{s.label}</p>
@@ -58,7 +65,7 @@ export default function PatientEnquiriesCard({ value, delta, chartData, chartSer
             </div>
           </div>
         ))}
-      </div>
+      </div> */}
     </Card>
   );
 }

@@ -17,8 +17,9 @@ export default function OverviewHeader({
             <span className="orb-small text-orb-secondary">{live}</span>
           </div>
         </div>
-        {/* Preview button lives in the top bar on desktop; in the header on mobile. */}
-        <Button variant="secondary" size="md" onClick={onPreview} className="self-start lg:hidden">Preview on your site</Button>
+        {/* Mobile "Preview on your site" button commented out (was lg:hidden =
+            mobile-only). Now hidden on both desktop and mobile. */}
+        {/* <Button variant="secondary" size="md" onClick={onPreview} className="self-start lg:hidden">Preview on your site</Button> */}
       </div>
       <div className="-mx-5 flex items-center gap-2 overflow-x-auto px-5 pb-1 sm:mx-0 sm:flex-wrap sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0">
         <Select className="shrink-0" ariaLabel="Date range" value={rangeValue} options={rangeOptions} onChange={onRangeChange} />

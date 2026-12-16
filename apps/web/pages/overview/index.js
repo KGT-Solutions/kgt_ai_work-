@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Head from 'next/head';
+import { useQuery } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
+import { clientWorkspace } from '../../lib/api';
 import { StatCard } from '../../components/orb';
 import { ORB } from '../../components/orb/charts';
 import {
@@ -16,6 +18,25 @@ import {
 const HOURS = ['12 am', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12 pm', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11 pm'];
 const HOUR_VALS = [31, 20, 12, 7, 5, 8, 17, 29, 48, 66, 84, 87, 80, 74, 76, 73, 69, 71, 93, 102, 120, 153, 158, 147];
 const BY_HOUR = HOURS.map((x, i) => ({ x, value: HOUR_VALS[i], highlight: i >= 20 || i < 9 }));
+
+// "When visitors talk to Orb" now reads real data (ws.getTraffic) below. The mock
+// grid is kept only as a fallback shape reference; it's no longer passed to the card.
+const WT_DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const WT_DAY_MULT = { sun: 0.70, mon: 1.0, tue: 0.95, wed: 1.0, thu: 0.92, fri: 0.90, sat: 0.72 };
+const WHEN_TALK_GRID = WT_DAYS.map((k) => HOUR_VALS.map((v) => ({
+  questions: Math.round(v * WT_DAY_MULT[k]),
+  visitors: Math.round(v * WT_DAY_MULT[k] * 0.7)
+})));
+
+// Format an insights hour window ({startHour,endHour}) → "9–11 pm" / "11 am–2 pm".
+const fmtHour = (h) => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'am' : 'pm'}`;
+const fmtWindow = (w) => {
+  if (!w) return '—';
+  const a = fmtHour(w.startHour);
+  const b = fmtHour(w.endHour);
+  return a.slice(-2) === b.slice(-2) ? `${a.slice(0, -3)}–${b}` : `${a}–${b}`;
+};
+const browserTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } };
 
 const DATA = {
   live: 'Live · widget seen 4 min ago',
@@ -46,8 +67,9 @@ const DATA = {
     note: { text: '3 sex-selection requests refused by law' }
   },
   enquiries: {
-    value: '208',
-    delta: { tone: 'tint', label: '↑ 17.5%' },
+    // value/delta commented — repurposed to "Questions per day" (no headline number):
+    // value: '208',
+    // delta: { tone: 'tint', label: '↑ 17.5%' },
     chartData: [
       { x: 'Wed', this: 24, last: 22 }, { x: 'Thu', this: 28, last: 24 },
       { x: 'Fri', this: 30, last: 26 }, { x: 'Sat', this: 35, last: 29 },
@@ -55,15 +77,18 @@ const DATA = {
       { x: 'Tue', this: 33, last: 27 }
     ],
     chartSeries: [
-      { key: 'this', label: 'This week', color: ORB.ink },
-      { key: 'last', label: 'Last week', color: ORB.stroke, dashed: true }
+      { key: 'this', label: 'This week', color: ORB.ink }
+      // 'Last week' series removed (no comparison line on Questions per day):
+      // { key: 'last', label: 'Last week', color: ORB.stroke, dashed: true }
     ],
-    daySummary: ['Tue 3 Nov', 'Enquiries 32', 'Booked 8', 'Last week 27'],
-    stats: [
-      { label: 'Booked', value: '58', pill: { tone: 'tint', label: '+9' } },
-      { label: 'Showed up', value: '41' },
-      { label: 'Per 1,000 visitors', value: '11.2', pill: { tone: 'tint', label: '2.1×' } }
-    ]
+    // Day-summary chip commented — Enquiries/Booked/Last-week not API-backed; wire later (questions-based):
+    // daySummary: ['Tue 3 Nov', 'Enquiries 32', 'Booked 8', 'Last week 27'],
+    // Booking funnel stats commented — not part of Questions per day:
+    // stats: [
+    //   { label: 'Booked', value: '58', pill: { tone: 'tint', label: '+9' } },
+    //   { label: 'Showed up', value: '41' },
+    //   { label: 'Per 1,000 visitors', value: '11.2', pill: { tone: 'tint', label: '2.1×' } }
+    // ]
   },
   whatAsk: [
     { label: 'IVF cost and packages', pct: 24 },
@@ -85,13 +110,31 @@ const DATA = {
     ],
     footnote: 'Bar = share who continued from the step above'
   },
-  whenTalk: { pct: '42%', note: 'after hours, 8 pm–9 am', barData: BY_HOUR, busiest: '9–11 pm', quietest: '4–5 am' },
+  whenTalk: { pct: '42%', note: 'after hours, 8 pm–9 am', barData: BY_HOUR, busiest: '9–11 pm', quietest: '4–5 am', grid: WHEN_TALK_GRID, dayKeys: WT_DAYS },
   footer: { conversations: '2,904', perConversation: '₹4.62 per conversation', planUsedPct: 26, planLabel: '26%', dataNote: 'Data stored in India' }
 };
 
 export default function OverviewPage() {
   const [range, setRange] = useState('7d');
   const [branch, setBranch] = useState('all');
+
+  // "When visitors talk to Orb" — real traffic (questions by weekday × hour).
+  const ws = useMemo(() => clientWorkspace(), []);
+  const days = range === '30d' ? 30 : range === 'today' ? 1 : 7;
+  const { data: traffic } = useQuery({
+    queryKey: ['orb-traffic', days],
+    queryFn: () => ws.getTraffic({ days, tz: browserTz() })
+  });
+  const ins = traffic?.insights;
+  const whenTalk = {
+    grid: traffic?.grid || [],
+    dayKeys: traffic?.dayKeys || [],
+    // After-hours share needs business hours set; falls back when absent/thin.
+    pct: ins?.outsideHours ? `${Math.round(ins.outsideHours.share * 100)}%` : '—',
+    note: ins?.outsideHours ? 'after hours' : 'questions by hour',
+    busiest: fmtWindow(ins?.peakWindow),
+    quietest: fmtWindow(ins?.quietWindow)
+  };
 
   return (
     <>
@@ -106,28 +149,22 @@ export default function OverviewPage() {
             branchValue={branch} branchOptions={DATA.branchOptions} onBranchChange={(e) => setBranch(e.target.value)}
           />
 
-          {/* Row 1 — Needs you first on mobile, Knowledge readiness left on desktop */}
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
+          {/* Row 1 — Knowledge Readiness + Needs you.
+              Commented out for Sprint 1: the Knowledge Readiness card is already
+              built + API-wired on the Knowledge page, so it's not re-integrated
+              here (see ORB_INTEGRATION_DECISIONS.md). Restore in a later sprint. */}
+          {/* <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
             <KnowledgeReadinessCard className="order-2 lg:order-1" {...DATA.readiness} />
             <NeedsYouCard className="order-1 lg:order-2" {...DATA.needsYou} />
-          </div>
+          </div> */}
 
-          {/* Row 2 */}
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
+          {/* Questions per day + When visitors talk to Orb — side by side (two columns).
+              Commented/deferred (see ORB_INTEGRATION_DECISIONS.md):
+              - Row 2 right: "Answered by Orb" + "Cost per enquiry" + "What visitors ask"
+              - Row 3 left: Visit → booking funnel (Sprint 2) */}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:gap-7">
             <PatientEnquiriesCard {...DATA.enquiries} />
-            <div className="flex flex-col gap-3 lg:gap-7">
-              <div className="grid grid-cols-2 gap-3 lg:gap-7">
-                <StatCard title="Answered by Orb" value="87%" delta={{ tone: 'tint', label: '+2 pts' }} />
-                <StatCard title="Cost per enquiry" value="₹65" delta={{ tone: 'tint', label: '−₹8' }} />
-              </div>
-              <WhatVisitorsAskCard items={DATA.whatAsk} />
-            </div>
-          </div>
-
-          {/* Row 3 */}
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
-            <VisitToBookingCard {...DATA.funnel} />
-            <WhenVisitorsTalkCard {...DATA.whenTalk} />
+            <WhenVisitorsTalkCard {...whenTalk} />
           </div>
 
           <OverviewFooter {...DATA.footer} />
