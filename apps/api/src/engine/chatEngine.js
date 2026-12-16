@@ -125,7 +125,13 @@ async function getEngineAnswer({ profile, query, ctx = {} }) {
   //       answer → hand off instead of guessing (support); sales still asks the
   //       model and hands off on a no-answer below handoffBelow.
   //   at or above it  the model answers, if it finds the answer in the excerpts.
-  const offTopicByScore = topSimilarity != null && confidence < offTopicBelow();
+  // The off-topic line can never sit above the tenant's answer line: an operator
+  // who lowers minConfidence below 30% has explicitly chosen to answer weaker
+  // matches, so the fixed 30% floor is clamped down to meet it — otherwise those
+  // turns (minConfidence ≤ score < 30%) would be routed off-topic and could be
+  // dropped silently, against the setting the tenant configured.
+  const offTopicFloor = Math.min(offTopicBelow(), profile.minConfidence ?? 1);
+  const offTopicByScore = topSimilarity != null && confidence < offTopicFloor;
   let bridge; // the relevance check / contextual can't-answer reply, composed at most once per turn
   if (offTopicByScore) {
     bridge = await composeBridgeReply({ profile, query, ctx });

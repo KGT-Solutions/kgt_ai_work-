@@ -50,7 +50,7 @@ const { getGuardrails, saveGuardrails, parseGuardrailsInput } = require('../serv
 const { featureAccess } = require('../services/featureAccess');
 const { LEADS_BOT_TYPE, TICKETS_BOT_TYPE, SUPPORT_TICKET_KINDS } = require('../services/recordStream');
 const { runSessionSummary, claimSession } = require('../services/chatSessions');
-const { teamRecipients, parseTeamEmail, lowConfidenceBelow } = require('../services/teamAlerts');
+const { teamRecipients, parseTeamEmail } = require('../services/teamAlerts');
 const instructions = require('../services/tenantInstructions');
 const escalationSvc = require('../services/escalation');
 const helpdeskSettings = require('../services/helpdesk/helpdeskSettings');
@@ -1726,7 +1726,8 @@ router.get('/sessions/:sessionId/export.csv', async (req, res) => {
 // weak when it went through retrieval (confidence is set; greetings and
 // handoff actions have none) and either
 //   - its confidence is below IMPROVEMENT_CONFIDENCE_BELOW (40%, the answer
-//     line on the keyword + meaning scale), or
+//     line on the keyword + meaning scale) and it was scored on that scale
+//     (written on or after CONFIDENCE_SCALE_SINCE), or
 //   - the bot gave no knowledge-base answer (answered false): the gate's
 //     fallback, a handoff, or "rephrase that" — whatever its score —
 // and it isn't an off-topic reply (missReason 'off_topic'). A reply with a
@@ -1751,8 +1752,27 @@ const improvementBelow = () => {
 // 'partial': answered, but part of the question wasn't in the documents
 // (engine/promptBuilder.js MISSING_INFO) — the gap the confidence % can't see.
 const GAP_REASONS = ['no_answer', 'outage', 'budget', 'partial'];
-const isWeak = (m, below) => m.missReason !== 'off_topic' && (
-  GAP_REASONS.includes(m.missReason) || (m.confidence != null && (m.confidence < below || !m.answered))
+// The 40% line belongs to the blended keyword + meaning scale (engine/
+// confidence.js), live from Dec 1 2026. A score written before then is on the
+// old keyword-only scale, so the line says nothing about it: an older reply
+// is weak only by a miss reason or an unanswered turn, never by its number
+// alone. Set CONFIDENCE_SCALE_SINCE to the deploy time if it went live later.
+const DEFAULT_SCALE_SINCE = '2026-12-01T00:00:00Z';
+let scaleSinceWarned = false;
+const confidenceScaleSince = () => {
+  const raw = process.env.CONFIDENCE_SCALE_SINCE;
+  const at = new Date(raw || DEFAULT_SCALE_SINCE);
+  if (raw && !Number.isNaN(at.getTime())) return at;
+  if (raw && !scaleSinceWarned) {
+    scaleSinceWarned = true;
+    logger.warn(`[improvements] CONFIDENCE_SCALE_SINCE "${raw}" is not a date; using ${DEFAULT_SCALE_SINCE}`);
+  }
+  return new Date(DEFAULT_SCALE_SINCE);
+};
+const isWeak = (m, below, scaleSince) => m.missReason !== 'off_topic' && (
+  GAP_REASONS.includes(m.missReason) || (m.confidence != null && (
+    !m.answered || (m.confidence < below && new Date(m.createdAt) >= scaleSince)
+  ))
 );
 // createMany writes a turn's two rows with the same timestamp: on a tie the
 // visitor's message ('user') goes before the reply ('assistant').
@@ -1763,6 +1783,7 @@ router.get('/improvements', async (req, res) => {
   if (!botType.ok) return res.status(400).json({ error: `botType must be one of: all, ${LEAD_BOT_TYPES.join(', ')}` });
   const page = Math.min(500, Math.max(0, Number.parseInt(req.query.page, 10) || 0));
   const below = improvementBelow();
+  const scaleSince = confidenceScaleSince();
 
   const groups = await prisma.$queryRaw`
     WITH low AS (
@@ -1771,8 +1792,9 @@ router.get('/improvements', async (req, res) => {
       FROM "ChatMessage" m JOIN "ChatSession" s ON s.id = m."sessionId"
       WHERE s."tenantId" = ${req.tenant.id} AND m.role = 'assistant'
         AND m."missReason" IS DISTINCT FROM 'off_topic'
-        AND (m."missReason" IN ('no_answer', 'outage', 'budget', 'partial')
-             OR (m.confidence IS NOT NULL AND (m.confidence < ${below} OR NOT m.answered)))
+        AND (m."missReason" IN (${Prisma.join(GAP_REASONS)})
+             OR (m.confidence IS NOT NULL AND (NOT m.answered
+                 OR (m.confidence < ${below} AND m."createdAt" >= ${scaleSince}))))
         ${botType.value ? Prisma.sql`AND m."botType" = ${botType.value}` : Prisma.empty}
       GROUP BY m."sessionId"
     )
@@ -1796,7 +1818,7 @@ router.get('/improvements', async (req, res) => {
   const lastQuestion = new Map();
   for (const m of messages) {
     if (m.role === 'user') { lastQuestion.set(m.sessionId, m.content); continue; }
-    if (!isWeak(m, below)) continue;
+    if (!isWeak(m, below, scaleSince)) continue;
     if (botType.value && m.botType !== botType.value) continue;
     const list = weakBySession.get(m.sessionId) || [];
     list.push({
@@ -1810,7 +1832,7 @@ router.get('/improvements', async (req, res) => {
 
   const byId = new Map(sessions.map((s) => [s.id, s]));
   res.json({
-    below,
+    below, scaleSince,
     totalSessions: groups[0]?.totalSessions ?? 0,
     totalWeakAnswers: groups[0]?.totalWeakAnswers ?? 0,
     sessions: groups.filter((g) => byId.has(g.id)).map((g) => ({
@@ -1924,7 +1946,7 @@ router.get('/notifications', async (req, res) => {
   const tenant = await prisma.tenant.findUnique({
     where: { id: req.tenant.id }, select: { id: true, teamEmail: true, signupEmail: true }
   });
-  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant), lowConfidenceBelow: lowConfidenceBelow() });
+  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant) });
 });
 
 // Body: { teamEmail: "a@x.com, b@x.com" | "" }
@@ -1934,7 +1956,7 @@ router.patch('/notifications', async (req, res) => {
   const tenant = await prisma.tenant.update({
     where: { id: req.tenant.id }, data: { teamEmail: parsed.value }, select: { id: true, teamEmail: true, signupEmail: true }
   });
-  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant), lowConfidenceBelow: lowConfidenceBelow() });
+  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant) });
 });
 
 // All-time totals plus the per-bot breakdown (services/usageStats.js):

@@ -9,6 +9,7 @@ const { syncLeadToCrm } = require('./crm/crmSync');
 const { emailTypeEnabled } = require('./emailConnection');
 const { canCreateLead, streamFor } = require('./recordStream');
 const { fileSupportTicket, attachContact } = require('../engine/ticketing');
+const { store, keys } = require('../lib/sharedStore');
 
 // Leads: a visitor who submitted the "Book consultancy" connect form on a SALES
 // bot (services/connectForm.js calls captureLead). Only the sales bot makes
@@ -60,6 +61,34 @@ function confirmationCooldownMs() {
   const hours = raw === '' ? NaN : Number(raw);
   if (Number.isFinite(hours) && hours >= 0) return hours * 60 * 60 * 1000;
   return isProduction() ? DEFAULT_COOLDOWN_HOURS * 60 * 60 * 1000 : 0;
+}
+
+// The cooldown above stops one address being flooded, not someone rotating
+// through many addresses. So every visitor confirmation (Lead or ticket, form
+// or chat) also counts against a per-tenant cap over a rolling 24 hours,
+// VISITOR_CONFIRMATION_DAILY_MAX (default 200, 0 = off). Past it, the record is
+// still saved and the team still alerted; only the visitor email is skipped.
+// Counted in the shared store, so every API replica draws on one budget; a
+// store outage fails open like every other limiter (lib/sharedStore).
+const DEFAULT_DAILY_CONFIRMATIONS = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** @returns {number} confirmations per tenant per rolling day; 0 = no cap */
+function dailyConfirmationCap() {
+  const raw = String(process.env.VISITOR_CONFIRMATION_DAILY_MAX ?? '').trim();
+  const n = raw === '' ? NaN : Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : DEFAULT_DAILY_CONFIRMATIONS;
+}
+
+/** Takes one confirmation from the tenant's daily budget; false = over the cap, don't send. */
+async function withinDailyConfirmationCap(tenant, ref) {
+  const cap = dailyConfirmationCap();
+  if (cap === 0) return true;
+  const used = await store().incrWindow(keys.rateLimit('visitor-confirmation', tenant.id), DAY_MS);
+  if (used <= cap) return true;
+  logger.warn(`[leads] visitor confirmation email SKIPPED (${ref}, tenant ${tenant.slug || tenant.id}): ` +
+    `the tenant's cap of ${cap} confirmations per 24h is used up (VISITOR_CONFIRMATION_DAILY_MAX).`);
+  return false;
 }
 // The recap: the bot's most recent knowledge-base answers in this chat.
 const RECAP_ANSWERS = 3;
@@ -208,6 +237,7 @@ async function sendConfirmation({ tenant, lead }) {
       'To re-test with the same address, set LEAD_CONFIRMATION_COOLDOWN_HOURS=0 and recreate the API container.');
     return { sent: false, skipped: 'cooldown' };
   }
+  if (!await withinDailyConfirmationCap(tenant, `lead ${lead.id}`)) return { sent: false, skipped: 'daily-cap' };
 
   const recap = await loadRecap(lead);
   const mail = confirmationEmail({ tenant, botType: lead.botType, recap });
@@ -240,9 +270,9 @@ async function dispatchConfirmation({ tenant, lead }) {
  * The same visitor "thank-you / registered" confirmation captureLead sends, but
  * for a record that isn't a Lead — the in-chat "Raise a ticket" form, which
  * files a SupportTicket. Uses the bot's wording (sales vs support) and the
- * tenant's own sender, and respects the visitor-confirmation toggle. There's no
- * Lead row, so the per-address cooldown doesn't apply; the public form endpoint
- * is rate-limited instead. Never throws.
+ * tenant's own sender, and respects the visitor-confirmation toggle and the
+ * tenant's daily cap. The per-address cooldown is checked by the caller
+ * (confirmTicketContact), since there's no Lead row here. Never throws.
  * @param {{ tenant: object, botType: string, email: string, sessionId?: string|null, ref?: string }} params
  */
 async function sendVisitorConfirmation({ tenant, botType, email, sessionId = null, ref = 'ticket' }) {
@@ -251,6 +281,7 @@ async function sendVisitorConfirmation({ tenant, botType, email, sessionId = nul
       logger.info(`[leads] visitor confirmation SKIPPED (${ref}, tenant ${tenant.slug || tenant.id}): confirmation emails are turned off for this tenant`);
       return { sent: false, skipped: 'disabled-by-tenant' };
     }
+    if (!await withinDailyConfirmationCap(tenant, ref)) return { sent: false, skipped: 'daily-cap' };
     const recap = await loadRecap({ sessionId, tenantId: tenant.id });
     const mail = confirmationEmail({ tenant, botType, recap });
     return await deliver({
@@ -456,7 +487,7 @@ async function alertTeamWithSummary({ tenant, lead, summarized }) {
  * is off (testing).
  * @param {{ tenant: object, botType: 'support'|'sales', sessionId: string|null, email: string }} params
  */
-async function captureLead({ tenant, botType, sessionId, email, alertTeam = true, name = null, phone = null, message = null, source = null }) {
+async function captureLead({ tenant, botType, sessionId, email, alertTeam = true, name = null, phone = null, message = null, source = null, confirm = true }) {
   // Leads are the sales stream only (services/recordStream.js). A caller that
   // asks for a support lead is a bug — refuse it rather than mix the panels.
   if (!canCreateLead(botType)) {
@@ -495,7 +526,10 @@ async function captureLead({ tenant, botType, sessionId, email, alertTeam = true
     lead = await prisma.lead.update({ where: { id: lead.id }, data: extra }).catch(() => lead);
   }
 
-  if (!existing || confirmationCooldownMs() === 0) {
+  if (!confirm) {
+    // The form came with no real conversation behind it (services/connectForm.js
+    // hasVisitorTurn): keep the lead, mail no one.
+  } else if (!existing || confirmationCooldownMs() === 0) {
     // Started right away, but not awaited: the chat reply shouldn't wait on an
     // SMTP round trip, let alone a retry. Results land in the log (see deliver).
     dispatchConfirmation({ tenant, lead });

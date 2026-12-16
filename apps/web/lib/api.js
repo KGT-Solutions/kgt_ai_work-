@@ -371,7 +371,7 @@ function workspace(base, auth) {
     // Conversations where a bot missed (under 25% confidence, or no knowledge-base answer), each with its question:
     // { below, totalSessions, totalWeakAnswers, sessions, nextPage }
     listImprovements: ({ botType = 'all', page = 0 } = {}) => r(`/improvements?botType=${enc(botType)}&page=${page}`),
-    // Who gets lead and needs-attention alerts: { teamEmail, recipients, lowConfidenceBelow }
+    // Who gets lead and needs-attention alerts: { teamEmail, recipients }
     getNotifications: () => r('/notifications'),
     updateNotifications: (teamEmail) => r('/notifications', { method: 'PATCH', body: { teamEmail } }),
     getUsage: () => r('/usage'),

@@ -7,11 +7,6 @@
 -- All additive: new nullable columns + a widened CHECK constraint. Nothing
 -- existing changes, so this is safe to apply on top of live data.
 
--- ── Tenant: public, visitor-facing contact emails shown in the form, per bot.
--- Separate from teamEmail (the internal alert address), so it never leaks.
-ALTER TABLE "Tenant" ADD COLUMN "salesContactEmail" TEXT;
-ALTER TABLE "Tenant" ADD COLUMN "supportContactEmail" TEXT;
-
 -- ── SupportTicket: visitor details from the "Raise a ticket" form + its source.
 ALTER TABLE "SupportTicket" ADD COLUMN "visitorName" TEXT;
 ALTER TABLE "SupportTicket" ADD COLUMN "contactPhone" TEXT;

@@ -16,7 +16,7 @@ const PROVIDERS = [
 // The per-email-type toggles, in display order.
 const TOGGLES = [
   { key: 'leadAlerts', label: 'New lead alerts', desc: 'Email your team when a visitor leaves their email address.' },
-  { key: 'attentionAlerts', label: 'Needs-attention alerts', desc: 'Email your team on a handoff or a low-confidence answer.' },
+  { key: 'attentionAlerts', label: 'Needs-attention alerts', desc: 'Email your team when the bot hands a visitor off to a person.' },
   { key: 'visitorConfirmation', label: 'Visitor confirmation', desc: 'Email the visitor a confirmation after they share their email.' }
 ];
 

@@ -153,17 +153,35 @@ function duplicateCheckFields(fieldMapping = {}, extra = {}) {
   return extra.phone ? [map.email, map.phone] : [map.email];
 }
 
-/** Build the Zoho Lead field payload, honouring the tenant's editable fieldMapping. */
-function leadFields({ lead, fieldMapping = {}, extra = {} }) {
+// The identity + provenance fields a record carries into Zoho: Last_Name
+// (required by Zoho; falls back to the email's local part), the email, the phone
+// when known, and the source. A captured sales lead and a mirrored support
+// contact carry the SAME shape — only the module they land in differs (Leads vs
+// Contacts), so both leadFields and contactFields build from here.
+function identityFields({ lead, fieldMapping = {}, extra = {} }) {
   const map = fieldMap(fieldMapping);
   const fields = {};
-  // Last_Name is required by Zoho; fall back to the email's local part.
   const name = extra.name || (lead.email ? lead.email.split('@')[0] : 'Website Visitor');
   fields[map.name] = name;
   if (lead.email) fields[map.email] = lead.email;
   if (extra.phone) fields[map.phone] = extra.phone;
   fields[map.source] = LEAD_SOURCE();
   return fields;
+}
+
+/** Build the Zoho Lead field payload, honouring the tenant's editable fieldMapping. */
+function leadFields({ lead, fieldMapping = {}, extra = {} }) {
+  return identityFields({ lead, fieldMapping, extra });
+}
+
+/**
+ * Build the Zoho Contact field payload. Same identity fields as a Lead (Zoho's
+ * Contacts module shares Last_Name/Email/Phone/Lead_Source), but a support-ticket
+ * visitor is mirrored here, into Contacts, not into the sales Leads pipeline
+ * (services/crm/crmContact.js).
+ */
+function contactFields({ lead, fieldMapping = {}, extra = {} }) {
+  return identityFields({ lead, fieldMapping, extra });
 }
 
 /** Create a lead; returns its new id. */
@@ -211,6 +229,27 @@ async function upsertLeadRecord({ apiDomain, token, fields, duplicateCheck, fetc
   const row = data?.data?.[0];
   if (!row || row.code !== 'SUCCESS' || !row.details?.id) {
     throw new CrmError(`Zoho lead upsert did not return an id (${row?.code || 'no row'})`, 502);
+  }
+  return { crmRecordId: String(row.details.id), created: row.action === 'insert' };
+}
+
+/**
+ * Create-or-update a CONTACT in ONE atomic Zoho call — the Contacts-module
+ * analogue of upsertLeadRecord. A support-ticket visitor belongs in Contacts, not
+ * the sales Leads pipeline: mirroring them as a Lead would drop them into sales,
+ * contradicting the ticket/lead split (services/crm/crmContact.js). Zoho matches an
+ * existing contact on `duplicate_check_fields` (email, plus phone when known), so a
+ * repeat visitor updates one record instead of duplicating.
+ * @returns {Promise<{ crmRecordId: string, created: boolean }>}
+ */
+async function upsertContactRecord({ apiDomain, token, fields, duplicateCheck, fetchImpl }) {
+  const { data } = await zohoRequest({
+    method: 'POST', apiDomain, token, fetchImpl, path: '/Contacts/upsert',
+    body: { data: [fields], duplicate_check_fields: duplicateCheck }
+  });
+  const row = data?.data?.[0];
+  if (!row || row.code !== 'SUCCESS' || !row.details?.id) {
+    throw new CrmError(`Zoho contact upsert did not return an id (${row?.code || 'no row'})`, 502);
   }
   return { crmRecordId: String(row.details.id), created: row.action === 'insert' };
 }
@@ -399,6 +438,7 @@ module.exports = {
   applyInboundStatus,
   upsertLead,
   upsertLeadRecord,
+  upsertContactRecord,
   duplicateCheckFields,
   // searchLead / createLead / updateLead: no longer used by the sync (one
   // atomic upsert replaced them); kept for callers that need a lookup or a
@@ -408,6 +448,7 @@ module.exports = {
   updateLead,
   attachNote,
   leadFields,
+  contactFields,
   mapZohoStatus,
   conversationLink,
   withRetry,

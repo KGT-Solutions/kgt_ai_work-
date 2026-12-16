@@ -654,6 +654,7 @@
         body: JSON.stringify({
           botType: form.botType || botType,
           sessionId: sessionIds[form.botType || botType] || null,
+          browserId: browserId, // the same per-device guardrail bucket as /chat
           name: val('name'), email: email, phone: val('phone'), message: message
         })
       })

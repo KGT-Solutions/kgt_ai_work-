@@ -216,6 +216,31 @@ describe('the engine reads the blended % against the bands', () => {
     assert.equal(generateAnswerMock.mock.callCount(), 0);
   });
 
+  // The off-topic line is clamped to the tenant's answer line: an operator who
+  // lowers minConfidence below the fixed 30% floor has chosen to answer weaker
+  // matches, and the off-topic path must not override that and drop them.
+  test('minConfidence below the off-topic line: a score between the two is answered, not routed off-topic', async () => {
+    vectorSays(simFor(0.27)); // 0.25 ≤ score < 0.30 — above the lowered answer line, below the fixed floor
+    const r = await getEngineAnswer({ profile: profile({ minConfidence: 0.25, bridgeSystemPrompt: () => 'bridge' }), query: 'alpha', ctx });
+    assert.ok(r.confidence >= 0.25 && r.confidence < offTopicBelow(), `${r.confidence}`);
+    assert.equal(r.answer, 'alpha answer', 'the tenant configured this to be answered');
+    assert.equal(r.answered, true);
+    assert.notEqual(r.missReason, 'off_topic');
+    assert.equal(generateAnswerMock.mock.callCount(), 1, 'the model answers; no separate relevance check short-circuits it');
+  });
+
+  test('minConfidence below the off-topic line still redirects a truly off-topic score below the lowered line', async () => {
+    vectorSays(0.1); // well below the lowered 0.25 floor too
+    generateAnswerMock.mock.mockImplementationOnce(async () => ({
+      text: "OFF_TOPIC: That's outside what I can help with here, but I'm glad to help with anything about Acme.",
+      provider: 'x', model: 'y', usage: {}
+    }), 0);
+    const r = await getEngineAnswer({ profile: profile({ minConfidence: 0.25, bridgeSystemPrompt: () => 'bridge' }), query: 'alpha', ctx });
+    assert.ok(r.confidence < 0.25, `${r.confidence}`);
+    assert.equal(r.missReason, 'off_topic', 'clamping lowers the floor, it does not disable off-topic');
+    assert.equal(generateAnswerMock.mock.callCount(), 1, 'one relevance-check call, no answer call');
+  });
+
   test('without a meaning score the off-topic line is not applied: keywords alone cannot judge relevance', async () => {
     perTest.push(mock.method(embeddings, 'embedQuery', async () => null)); // embeddings unavailable
     const r = await getEngineAnswer({ profile: profile({ minConfidence: 0 }), query: 'alpha', ctx });

@@ -11,9 +11,9 @@ export const BOTS = {
   support: { label: 'Support bot', tone: 'blue' }
 };
 
-// Answers below this are flagged in the transcript; the API emails the team
-// about them too (services/teamAlerts.js, LOW_CONFIDENCE_ALERT_BELOW). Correct
-// answers normally score 33-50% (engine/confidence.js), so not higher.
+// Answers below this are flagged in the transcript for the reviewer's eye.
+// Correct answers normally score 33-50% (engine/confidence.js), so not higher.
+// (Display only — a weak answer isn't emailed; the team is alerted on handoffs.)
 export const LOW_CONFIDENCE = 0.25;
 
 // The AI summary's labelled lines (services/leads.js buildSummaryPrompt).

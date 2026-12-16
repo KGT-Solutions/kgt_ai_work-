@@ -2,6 +2,13 @@ const prisma = require('../lib/prisma');
 const { logger } = require('../lib/logger');
 const { canFileTicket } = require('../services/recordStream');
 
+// A "Raise a ticket" form submitted with NO conversation (sessionId null) has no
+// unique index to collapse a double click / two tabs — a visitor with no chat
+// may legitimately return later with a new issue, which a per-email index would
+// wrongly reject. So adopt an identical sessionless ticket only when it was
+// filed within this window: a rapid resubmit, not next week's separate request.
+const SUPPORT_FORM_DEDUP_WINDOW_MS = Number(process.env.SUPPORT_FORM_DEDUP_WINDOW_MS) || 2 * 60 * 1000;
+
 // Pillar 4's HITL half: every handoff to a person becomes a ticket instead of
 // a message into the void. Opt-in per profile (profile.ticketing truthy) —
 // only tenant profiles set this today.
@@ -35,6 +42,19 @@ async function fileSupportTicket({ profile, query, confidence = null, ctx, kind 
   if (ctx.sandbox) return null;   // a dashboard test chat never files a real ticket
   if (!canFileTicket(profile.botType, kind)) return null; // not the Tickets stream (see top)
   try {
+    // Sessionless connect-form double click / two tabs: no unique index covers
+    // this (migration 20261209090000), so collapse a rapid resubmit here. A
+    // match returns the first ticket without re-pushing to the helpdesk or
+    // re-emitting the event (they fired for it); a race that slips through is
+    // caught downstream by the atomic contactNotifiedAt claim + address cooldown.
+    if (source === 'support_form' && !ctx.sessionId) {
+      const since = new Date(Date.now() - SUPPORT_FORM_DEDUP_WINDOW_MS);
+      const recent = await prisma.supportTicket.findFirst({
+        where: { tenantId: ctx.tenantId, contactEmail, sessionId: null, source: 'support_form', createdAt: { gte: since } },
+        orderBy: { createdAt: 'desc' }
+      }).catch(() => null);
+      if (recent) return recent;
+    }
     const ticket = await prisma.supportTicket.create({
       data: {
         tenantId: ctx.tenantId,
@@ -64,6 +84,23 @@ async function fileSupportTicket({ profile, query, confidence = null, ctx, kind 
     emitTicketEvent(ctx.tenantId, ticket);
     return ticket;
   } catch (err) {
+    // A connect form submitted ON a conversation (source 'support_form' with a
+    // sessionId) is deduplicated by a partial unique index (migration
+    // 20261209090000_support_form_unique): a double click or two tabs make the
+    // second insert fail with P2002. Adopt the winning row instead of filing a
+    // second ticket — exactly as services/leads.js captureLead does for Leads —
+    // and DON'T re-push to the helpdesk or re-emit the integration event, which
+    // already fired for the winner. The caller then claims contactNotifiedAt
+    // atomically, so the visitor confirmation, team alert and CRM push also run
+    // once. No other source/path has such an index, so P2002 can't arise here
+    // (the sessionless case is handled by the window adopt above).
+    if (err?.code === 'P2002' && ctx.sessionId) {
+      const existing = await prisma.supportTicket.findFirst({
+        where: { tenantId: ctx.tenantId, contactEmail, sessionId: ctx.sessionId, source: 'support_form' },
+        orderBy: { createdAt: 'asc' } // the winner (the earliest row)
+      }).catch(() => null);
+      if (existing) return existing;
+    }
     logger.error('[ticketing] fileSupportTicket failed:', err.message);
     return null; // never let a logging failure break the chat response
   }

@@ -24,14 +24,69 @@ const STOPWORDS = new Set([
   'which', 'how', 'much', 'many', 'there', 'here', 'now', 'today', 'me', 'give', 'find', 'like', 'more'
 ]);
 
-const PRODUCT_NOUN = /\b(products?|items?|catalog(ue)?|courses?|inventory|stock|collection|offerings?|merchandise|skus?)\b/i;
-const LIST_CUE = /\b(list|show|see|view|browse|display|all|available|what|which|your)\b/i;
-const SELL_VERB = /\bdo\s+you\s+(sell|stock|carry)\b/i;
+// ── Product intent: ONE detector, in every language the chat speaks ──
+// The chat answers in English and Hindi (engine/language.js), and visitors type
+// Hindi both in Devanagari and romanized. productIntent() reads all three, so
+// a Hindi visitor's product question is recognised exactly like an English one.
+//
+//   'listing' — "show me your products", "aap kya bechte ho?": the visitor wants
+//               to browse, so matchProducts tops the cards up from the catalog.
+//   'named'   — "do you have Pranaa?", "is the 2 kg tub available?", "Pranaa
+//               milega?", "इसकी कीमत क्या है": a SPECIFIC product's existence,
+//               stock or price. Catalog cards ARE the answer even when the
+//               documents had nothing, so services/tenantChat.js keeps them
+//               under a knowledge-gap or partial answer; there is no top-up.
+//   null      — no product intent.
+//
+// Keyword-based, so it is a gate, not a matcher: a false positive only keeps
+// cards that matchProducts already found for the same text, and a question
+// that names nothing in the catalog has none to keep.
+//
+// Note: JS's \b is ASCII-only, so Devanagari cues are plain substrings.
 
-function isProductListingIntent(text) {
+const PRODUCT_NOUN = /\b(products?|items?|catalog(ue)?|courses?|inventory|stock|collection|offerings?|merchandise|skus?|sa+ma+n)\b|प्रोडक्ट|उत्पाद|सामान|कोर्स|आइटम/i;
+const LIST_CUE = /\b(list|show|see|view|browse|display|all|available|what|which|your|dikha\w*|sa+re|sabhi|kaun\s?se|kya\s+kya|batao|bataiye)\b|दिखा|सूची|लिस्ट|सारे|सभी|कौन से|क्या क्या|बताओ|बताइए/i;
+const SELL_VERB = /\bdo\s+you\s+(sell|stock|carry)\b|\bbech(te|ti)\b|बेचते|बेचती/i;
+
+const NAMED_CUE = new RegExp([
+  // English
+  /\b(?:do|does)\s+(?:you|it|they)\s+(?:have|sell|stock|carry|offer)\b/.source,
+  /\b(?:in stock|out of stock|buy|price of|cost of|show me|recommend)\b/.source,
+  // Romanized Hindi: available / will I get it / buy / price / do you have / show
+  /\b(?:uplabdh|mil(?:ega|egi|ta|ti)|kha?r[ie]{1,2}d\w*|k[ie]{1,2}ma?t|daam|kitne\s+k[aie])\b/.source,
+  /\baa?p\s?ke\s+paa?ss?\b[^.?!\n]{0,40}\bhai\b/.source,
+  /\bstock\s+(?:me|mein|main)\b/.source,
+  /\bdikha(?:o|iye|do|ye)\b/.source,
+  // Devanagari
+  'उपलब्ध|स्टॉक में|मिलेगा|मिलेगी|मिलता है|मिलती है|खरीद|ख़रीद|कीमत|क़ीमत|दाम|दिखाओ|दिखाइए|आपके पास[^.?!।\\n]{0,40}है'
+].join('|'), 'i');
+
+// A bare "available" is product intent only when a PRODUCT is what's available.
+// "Is your office available on weekends?", "is someone available to talk?",
+// "are you available for a call?" ask about a person, a place or a time.
+const AVAILABLE = /\bavailable\b/i;
+const NON_PRODUCT_AVAILABLE = new RegExp([
+  /\b(?:you|aap|someone|anyone|anybody|somebody|agents?|staff|team|support|office|store|shop|branch|clinic|doctors?|humans?|person|people|representatives?|advisors?|consultants?|counsell?ors?|managers?|helpline|hours)\b[^.?!\n]{0,30}\bavailable\b/.source,
+  /\bavailable\s+(?:on\s+(?:weekends?|weekdays?|holidays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)|during|between|until|till|after|before|24\s*\/\s*7|round the clock)\b/.source,
+  /\bavailable\s+(?:to\s+(?:talk|chat|help|speak|call|meet|assist)|for\s+(?:a\s+)?(?:call|chat|meeting|consultation|appointment|demo))\b/.source
+].join('|'), 'i');
+
+/**
+ * @param {string} text  the visitor's message
+ * @returns {'listing'|'named'|null}
+ */
+function productIntent(text) {
   const s = String(text || '');
-  if (SELL_VERB.test(s)) return true;
-  return PRODUCT_NOUN.test(s) && LIST_CUE.test(s);
+  if (!s.trim()) return null;
+  if (SELL_VERB.test(s) || (PRODUCT_NOUN.test(s) && LIST_CUE.test(s))) return 'listing';
+  if (NAMED_CUE.test(s)) return 'named';
+  if (AVAILABLE.test(s) && !NON_PRODUCT_AVAILABLE.test(s)) return 'named';
+  return null;
+}
+
+// "Show me everything": drives matchProducts' catalog top-up (listIntent).
+function isProductListingIntent(text) {
+  return productIntent(text) === 'listing';
 }
 
 // Does this message look like a follow-up that refers to products shown a
@@ -171,4 +226,4 @@ function matchProducts(products, text, { limit = DEFAULT_LIMIT, listIntent = fal
   return out.slice(0, limit);
 }
 
-module.exports = { matchProducts, isProductListingIntent, isProductFollowUp, scoreProduct, THRESHOLD, DEFAULT_LIMIT };
+module.exports = { matchProducts, productIntent, isProductListingIntent, isProductFollowUp, scoreProduct, THRESHOLD, DEFAULT_LIMIT };

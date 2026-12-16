@@ -200,7 +200,8 @@ describe('sessions', () => {
 // answer with its question is checked.
 describe('improvements', () => {
   let sql, messages;
-  const at = (n) => new Date(2026, 9, 16, 12, 0, n);
+  // After CONFIDENCE_SCALE_SINCE (Dec 1 2026): scored on the keyword + meaning scale.
+  const at = (n) => new Date(2026, 11, 2, 12, 0, n);
   beforeEach(() => {
     sql = null;
     messages = [
@@ -241,7 +242,8 @@ describe('improvements', () => {
     assert.equal(body.nextPage, null);
     assert.ok(sql.values.includes(TENANT_ID), 'scoped to this tenant');
     assert.ok(sql.values.includes(0.4));
-    assert.match(sql.text, /m\.confidence < \? OR NOT m\.answered/, 'the database applies the same rule');
+    assert.match(sql.text, /NOT m\.answered\s+OR \(m\.confidence < \? AND m\."createdAt" >= \?\)/, 'the database applies the same rule');
+    assert.ok(['no_answer', 'outage', 'budget', 'partial'].every((r) => sql.values.includes(r)), 'the miss reasons come from one list');
     assert.match(sql.text, /"missReason" IS DISTINCT FROM 'off_topic'/, 'and leaves off-topic out in the database too');
   });
 
@@ -260,6 +262,40 @@ describe('improvements', () => {
       assert.deepEqual(body.sessions[0].weak.map((w) => w.id), ['a1', 'a3'], 'the 36% answer is no longer weak');
     } finally {
       delete process.env.IMPROVEMENT_CONFIDENCE_BELOW;
+    }
+  });
+  test('a score from before the blended scale never makes an answered reply weak; old misses still count', async () => {
+    const old = (n) => new Date(2026, 10, 3, 12, 0, n); // Nov 3: keyword-only scale
+    messages.push(
+      { id: 'u6', sessionId: 'b', role: 'user', content: 'Gift wrapping?', botType: 'support', createdAt: old(1) },
+      // Answered at 33% on the old scale: not comparable with the 40% line.
+      { id: 'a6', sessionId: 'b', role: 'assistant', content: 'Yes, at checkout.', botType: 'support', confidence: 0.33, answered: true, createdAt: old(1) },
+      { id: 'u7', sessionId: 'b', role: 'user', content: 'Do you rent vans?', botType: 'support', createdAt: old(2) },
+      // An old unanswered reply is a miss on any scale.
+      { id: 'a7', sessionId: 'b', role: 'assistant', content: 'Not sure.', botType: 'support', confidence: 0.33, answered: false, createdAt: old(2) },
+      { id: 'u8', sessionId: 'b', role: 'user', content: 'Same-day delivery?', botType: 'support', createdAt: old(3) },
+      // An old partial answer: its miss reason counts whatever the score.
+      { id: 'a8', sessionId: 'b', role: 'assistant', content: 'Next day only.', botType: 'support', confidence: 0.9, answered: true, missReason: 'partial', createdAt: old(3) }
+    );
+    const body = await (await fetch(`${base}/improvements`)).json();
+    const ids = body.sessions[0].weak.map((w) => w.id);
+    assert.ok(!ids.includes('a6'), 'the old 33% answer is not a gap');
+    assert.ok(ids.includes('a7') && ids.includes('a8'));
+    assert.ok(ids.includes('a4'), 'a 36% answer on the new scale still is');
+    assert.equal(body.scaleSince, '2026-12-01T00:00:00.000Z');
+    assert.ok(sql.values.some((v) => v instanceof Date && v.toISOString() === '2026-12-01T00:00:00.000Z'), 'the database uses the same cutover');
+  });
+
+  test('CONFIDENCE_SCALE_SINCE moves the cutover; a value that is not a date falls back to Dec 1', async () => {
+    process.env.CONFIDENCE_SCALE_SINCE = '2026-12-03T00:00:00Z';
+    try {
+      const body = await (await fetch(`${base}/improvements`)).json();
+      assert.equal(body.scaleSince, '2026-12-03T00:00:00.000Z');
+      assert.deepEqual(body.sessions[0].weak.map((w) => w.id), ['a1', 'a3'], 'the Dec 2 answer at 36% now predates the scale');
+      process.env.CONFIDENCE_SCALE_SINCE = 'soon';
+      assert.equal((await (await fetch(`${base}/improvements`)).json()).scaleSince, '2026-12-01T00:00:00.000Z');
+    } finally {
+      delete process.env.CONFIDENCE_SCALE_SINCE;
     }
   });
 });

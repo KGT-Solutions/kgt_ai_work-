@@ -19,6 +19,7 @@ const crmContact = require('../../src/services/crm/crmContact');
 const crmMock = mock.method(crmContact, 'syncTicketToCrm', async () => ({ skipped: 'test' }));
 
 const prisma = require('../../src/lib/prisma');
+const { resetStore } = require('../../src/lib/sharedStore');
 const { submitConnectForm, parseForm, ConnectFormError } = require('../../src/services/connectForm');
 
 const TENANT = { id: 'tenant-f', slug: 'acme', name: 'Acme', industryLabel: 'Software' };
@@ -42,14 +43,20 @@ beforeEach(() => {
   leads = []; tickets = []; messages = [];
   sessions = [
     { id: 'sess-support', tenantId: TENANT.id, botType: 'support' },
+    { id: 'sess-support-2', tenantId: TENANT.id, botType: 'support' },
     { id: 'sess-sales', tenantId: TENANT.id, botType: 'sales' },
+    { id: 'sess-silent', tenantId: TENANT.id, botType: 'support' }, // opened, visitor never typed
     { id: OTHER_TENANT_SESSION, tenantId: 'tenant-x', botType: 'support' }
   ];
   messages = [
     { sessionId: 'sess-support', role: 'user', content: 'My invoice is wrong', createdAt: new Date(1) },
     { sessionId: 'sess-support', role: 'assistant', content: 'Let me get someone for you.', answered: false, createdAt: new Date(2) },
-    { sessionId: OTHER_TENANT_SESSION, role: 'user', content: 'SECRET from another company', createdAt: new Date(3) }
+    { sessionId: OTHER_TENANT_SESSION, role: 'user', content: 'SECRET from another company', createdAt: new Date(3) },
+    { sessionId: 'sess-support-2', role: 'user', content: 'Another question', createdAt: new Date(4) },
+    { sessionId: 'sess-sales', role: 'user', content: 'What does the Pro plan cost?', createdAt: new Date(5) },
+    { sessionId: 'sess-silent', role: 'assistant', content: 'Hi! How can I help?', answered: false, createdAt: new Date(6) }
   ];
+  resetStore(); // the per-tenant daily confirmation budget
   sendMailMock.mock.resetCalls();
   alertMock.mock.resetCalls();
   crmMock.mock.resetCalls();
@@ -60,8 +67,27 @@ beforeEach(() => {
       (where.answered === undefined || !!m.answered === where.answered));
     return [...rows].sort((a, b) => b.createdAt - a.createdAt).slice(0, take);
   };
-  prisma.supportTicket.create = async ({ data }) => { const t = { id: `t${tickets.length + 1}`, ...data }; tickets.push(t); return t; };
+  prisma.supportTicket.create = async ({ data }) => {
+    // Model the partial unique index (migration 20261209090000): a
+    // source='support_form' ticket is unique per (tenantId, contactEmail,
+    // sessionId). Only a NON-NULL sessionId collides (NULLs are distinct — the
+    // sessionless case is deduped by a time window in engine/ticketing.js, not
+    // the index), so a double-click on a conversation fails with P2002.
+    if (data.source === 'support_form' && data.sessionId != null && tickets.some((t) =>
+      t.source === 'support_form' && t.tenantId === data.tenantId &&
+      t.contactEmail === data.contactEmail && t.sessionId === data.sessionId)) {
+      const e = new Error('Unique constraint failed'); e.code = 'P2002'; throw e;
+    }
+    const t = { id: `t${tickets.length + 1}`, createdAt: new Date(), ...data };
+    tickets.push(t);
+    return t;
+  };
   prisma.supportTicket.findFirst = async ({ where }) => tickets.find((t) => matches(t, where)) || null;
+  prisma.supportTicket.updateMany = async ({ where, data }) => {
+    const hit = tickets.filter((t) => matches(t, where));
+    for (const t of hit) Object.assign(t, data);
+    return { count: hit.length };
+  };
   prisma.lead.findFirst = async ({ where }) => leads.find((l) => matches(l, where)) || null;
   prisma.lead.create = async ({ data }) => {
     const lead = { id: `l${leads.length + 1}`, status: 'NEW', summaryStatus: 'pending', confirmationSentAt: null, createdAt: new Date(), ...data };
@@ -112,14 +138,49 @@ describe('Raise a ticket (support)', () => {
     assert.equal(confirmationsTo('visitor@example.com'), 1);
   });
 
-  test("resubmitting with the same email can't flood that inbox: one confirmation per cooldown window", async () => {
+  test('a double-clicked form with no conversation is deduplicated: one ticket, one of everything', async () => {
+    // Same email, no sessionId (the persistent "Talk to our team" button, or an
+    // unverified session) — the NULL-sessionId case the plain index would miss.
     for (let i = 0; i < 4; i++) await submitConnectForm({ tenant: TENANT, body: form() });
     await settle();
-    assert.equal(tickets.length, 4, 'each request is still saved');
-    assert.equal(confirmationsTo('visitor@example.com'), 1);
+    assert.equal(tickets.length, 1, 'the double-click window (engine/ticketing.js) collapses the resubmits onto one ticket');
+    assert.equal(alertMock.mock.callCount(), 1, 'the team is alerted once');
+    assert.equal(crmMock.mock.callCount(), 1, 'the CRM is pushed once');
+    assert.equal(confirmationsTo('visitor@example.com'), 0, 'no conversation behind it: nobody is emailed');
     await submitConnectForm({ tenant: TENANT, body: form({ email: 'someone.else@example.com' }) });
     await settle();
-    assert.equal(confirmationsTo('someone.else@example.com'), 1, 'a different address is confirmed as usual');
+    assert.equal(tickets.length, 2, 'a different address is its own ticket');
+  });
+
+  test('a sessionless resubmit after the double-click window is a new ticket (a later, separate request)', async () => {
+    await submitConnectForm({ tenant: TENANT, body: form() });
+    await settle();
+    assert.equal(tickets.length, 1);
+    // The dev-DB case: the first ticket is older than the window — a genuine
+    // separate request (~1.5h later), not a double click. It must NOT be adopted.
+    tickets[0].createdAt = new Date(Date.now() - 3 * 60 * 1000);
+    await submitConnectForm({ tenant: TENANT, body: form() });
+    await settle();
+    assert.equal(tickets.length, 2, 'the later submission is saved, not swallowed by the window');
+  });
+
+  test('a double-clicked form on a verified conversation is deduplicated to one ticket', async () => {
+    await submitConnectForm({ tenant: TENANT, body: form({ sessionId: 'sess-support' }) });
+    await submitConnectForm({ tenant: TENANT, body: form({ sessionId: 'sess-support' }) });
+    await settle();
+    assert.equal(tickets.length, 1, 'the second insert hit the unique index and adopted the first ticket');
+    assert.equal(alertMock.mock.callCount(), 1);
+    assert.equal(crmMock.mock.callCount(), 1);
+    assert.equal(confirmationsTo('visitor@example.com'), 1);
+  });
+
+  test('the same email in two different conversations: two tickets, still one confirmation (per-address cooldown)', async () => {
+    await submitConnectForm({ tenant: TENANT, body: form({ sessionId: 'sess-support' }) });
+    await settle();
+    await submitConnectForm({ tenant: TENANT, body: form({ sessionId: 'sess-support-2' }) });
+    await settle();
+    assert.equal(tickets.length, 2, 'different conversations are legitimately different tickets');
+    assert.equal(confirmationsTo('visitor@example.com'), 1, 'the per-address cooldown still stops the second email');
   });
 
   test("a sessionId from another company is ignored: no foreign transcript on the ticket", async () => {
@@ -138,6 +199,68 @@ describe('Raise a ticket (support)', () => {
     prisma.supportTicket.create = async () => { throw new Error('db down'); };
     await assert.rejects(submitConnectForm({ tenant: TENANT, body: form() }), (err) => err instanceof ConnectFormError && err.statusCode === 500);
     assert.equal(alertMock.mock.callCount(), 0);
+  });
+});
+
+describe('confirmation email abuse guards', () => {
+  test('a form with no conversation is saved and the team alerted, but the address is not emailed', async () => {
+    const out = await submitConnectForm({ tenant: TENANT, body: form({ email: 'stranger@example.com' }) });
+    await settle();
+    assert.equal(out.ok, true, 'the visitor still sees "submitted"');
+    assert.equal(tickets.length, 1);
+    assert.equal(alertMock.mock.callCount(), 1, 'the team still hears about it');
+    assert.equal(confirmationsTo('stranger@example.com'), 0);
+  });
+
+  test('a verified conversation where the visitor never typed does not mail either', async () => {
+    await submitConnectForm({ tenant: TENANT, body: form({ sessionId: 'sess-silent', email: 'stranger@example.com' }) });
+    await settle();
+    assert.equal(tickets[0].sessionId, 'sess-silent', 'the session is still attached');
+    assert.equal(confirmationsTo('stranger@example.com'), 0);
+  });
+
+  test("a sessionId borrowed from another company's chat does not count as a visitor turn", async () => {
+    await submitConnectForm({ tenant: TENANT, body: form({ sessionId: OTHER_TENANT_SESSION, email: 'stranger@example.com' }) });
+    await settle();
+    assert.equal(confirmationsTo('stranger@example.com'), 0);
+  });
+
+  test('sales: no conversation -> lead kept, no email; a real conversation -> confirmed', async () => {
+    await submitConnectForm({ tenant: TENANT, body: form({ botType: 'sales', email: 'cold@example.com' }) });
+    await submitConnectForm({ tenant: TENANT, body: form({ botType: 'sales', sessionId: 'sess-sales', email: 'warm@example.com' }) });
+    await settle();
+    assert.equal(leads.length, 2);
+    assert.equal(confirmationsTo('cold@example.com'), 0);
+    assert.equal(confirmationsTo('warm@example.com'), 1);
+  });
+
+  test('rotating addresses hits the per-tenant daily cap; records and alerts are unaffected', async () => {
+    process.env.VISITOR_CONFIRMATION_DAILY_MAX = '2';
+    try {
+      for (const email of ['a@example.com', 'b@example.com', 'c@example.com']) {
+        await submitConnectForm({ tenant: TENANT, body: form({ sessionId: 'sess-support', email }) });
+      }
+      await settle();
+      assert.equal(tickets.length, 3);
+      assert.equal(alertMock.mock.callCount(), 3);
+      assert.equal(sendMailMock.mock.callCount(), 2, 'the third address is over the cap');
+      assert.equal(confirmationsTo('c@example.com'), 0);
+    } finally {
+      delete process.env.VISITOR_CONFIRMATION_DAILY_MAX;
+    }
+  });
+
+  test('VISITOR_CONFIRMATION_DAILY_MAX=0 turns the cap off', async () => {
+    process.env.VISITOR_CONFIRMATION_DAILY_MAX = '0';
+    try {
+      for (const email of ['a@example.com', 'b@example.com', 'c@example.com']) {
+        await submitConnectForm({ tenant: TENANT, body: form({ sessionId: 'sess-support', email }) });
+      }
+      await settle();
+      assert.equal(sendMailMock.mock.callCount(), 3);
+    } finally {
+      delete process.env.VISITOR_CONFIRMATION_DAILY_MAX;
+    }
   });
 });
 

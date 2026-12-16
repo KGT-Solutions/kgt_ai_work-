@@ -1,6 +1,11 @@
-const { test, describe, before, after } = require('node:test');
+const { test, describe, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { skipReason, loadStack, startServer, http, createTenant, signIn, dropTenants } = require('../support/realStack');
+// getTraffic caches its payload per tenant/variant (services/trafficInsights.js).
+// These tests mutate rows and settings and immediately re-query the same
+// tenant+window, so clear that process-wide cache before each test — and again
+// mid-test wherever a mutation must be reflected by the very next request.
+const { clearTrafficCache } = require('../../src/services/trafficInsights');
 
 // GET /usage/traffic against a REAL database: the timezone shift happens in
 // Postgres, only visitor questions count, the bot filter and the window hold,
@@ -37,6 +42,8 @@ describe('traffic insights (real PostgreSQL)', { skip: skipReason }, () => {
     const other = await prisma.chatSession.create({ data: { tenantId: b.tenant.id, botType: 'sales' } });
     await prisma.chatMessage.create({ data: { sessionId: other.id, role: 'user', content: 'b', botType: 'sales', createdAt: at } });
   });
+
+  beforeEach(() => clearTrafficCache());
 
   after(async () => {
     await dropTenants(prisma, [a, b]);
@@ -96,6 +103,7 @@ describe('traffic insights (real PostgreSQL)', { skip: skipReason }, () => {
     try {
       assert.equal((await get(tokenB, 'days=7')).body.totals.questions, 2, 'the 30 spam messages are left out');
       await prisma.chatSession.update({ where: { id: spam.id }, data: { pausedAt: null, pauseReason: null } }); // a person resumed it
+      clearTrafficCache(); // the resume must show on the very next request, not after the TTL
       assert.equal((await get(tokenB, 'days=7')).body.totals.questions, 32);
     } finally {
       await prisma.chatSession.deleteMany({ where: { id: { in: [spam.id, manual.id] } } });
