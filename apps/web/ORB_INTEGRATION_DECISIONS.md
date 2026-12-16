@@ -48,6 +48,31 @@ Companions: `ORB_PAGE_COMPLETION_TRACKER.md` (status) · `../docs/ORB_NON_API_DA
 
 ---
 
+## Tickets — `pages/tickets/index.js`
+
+- ✅ **Header toggle added: Tickets | Escalation** (2026-12-15).
+  Two-button `Segmented` in the page header switches the whole view. **Tickets**
+  view = the existing list/detail (unchanged, still mock). **Escalation** view =
+  `components/orb/tickets/EscalationConfig.js`. Built responsive (mobile + desktop)
+  per the new parity rule. Filters (date/branch) show only in the Tickets view.
+- ✅ **Escalation view WIRED to `ws.getEscalation` / `ws.saveEscalation`** (2026-12-15)
+  via **React Query** (`useQuery` load + `useMutation` save → `invalidateQueries`).
+  Same fields/behaviour as the dashboard `EscalationSettings` (keywords+toggle,
+  per-day business hours, reply ETA, off-hours message). Form hydrates from the
+  query (`refetchOnWindowFocus:false` so edits aren't clobbered); loading/error/
+  saved states shown inline. **Still mock:** the tickets list/detail
+  (`ws.listTickets` / `ws.answerTicket`) — next.
+- ✅ **"Asked for a person" tab WIRED to `ws.listTickets`** (2026-12-15, React Query,
+  available-fields-only). Filters `kind = 'human_request'`, oldest-first ("longest
+  waiting"). Mapped: name (`visitorName`), question (`query`), phone/email
+  (`contactPhone`/`contactEmail`), AI summary (`summary`), "Left details/No contact
+  left" pill (derived), "Waiting N" (derived from `createdAt`). `PersonDetail` now
+  hides the transcript + summary-meta when absent. Dynamic count on the tab chip.
+  **Deliberately NOT wired (decision next chat):** visitor **language**, contact
+  **preference** ("prefers"), the **message transcript** (needs `ws.getSession`),
+  demo/form/contact ticket **kinds**, and the whole **"Unanswered" tab** (grouping
+  model — `ws.listImprovements` vs clustering). Unanswered stays on mock `DATA`.
+
 ## Pending wiring (ask "what's pending wiring" and I'll read this)
 
 Items intentionally left on mock / commented, waiting to be wired to the API.
@@ -61,5 +86,9 @@ Items intentionally left on mock / commented, waiting to be wired to the API.
 | **Cost per enquiry** (StatCard) | Overview | TBD (usage/leads) | **Commented out** (2026-12-15); was hardcoded "₹65". |
 | **What visitors ask** | Overview · `WhatVisitorsAskCard` | TBD (top questions/intents) | **Commented out** (2026-12-15); was mock list. |
 | **Header / footer** | Overview | `ws.*` (live status, usage, plan) | Still mock. |
+| **Escalation config** | Tickets · `EscalationConfig` | `ws.getEscalation` / `ws.saveEscalation` | ✅ **WIRED** (2026-12-15, React Query). |
+| **Tickets · "Asked for a person"** | Tickets · `TicketList`/`PersonDetail` | `ws.listTickets` (kind `human_request`) | ✅ **WIRED** (2026-12-15, available fields only). |
+| **Tickets · "Unanswered" tab** | Tickets · `TicketList`/`UnansweredDetail` | `ws.listImprovements` (grouping TBD) | Still mock — **decision pending** (grouping model). |
+| **Tickets · person extras** | Tickets · `PersonDetail` | `ws.getSession` (transcript) | Pending — language/prefers not available at all. |
 
 Deferred to **Sprint 2** (not "pending wiring" yet): Knowledge Readiness + Needs you (top row), Visit→booking funnel + When visitors talk (bottom row).

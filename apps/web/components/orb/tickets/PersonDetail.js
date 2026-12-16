@@ -1,8 +1,13 @@
-import { Pill, Button, ChatMessage, MobileIcon, IconSpark, IconLock } from '..';
+import { useState } from 'react';
+import { Pill, Button, Textarea, Select, MobileIcon, IconSpark, IconLock } from '..';
+import { DOC_CATEGORIES } from '../../../lib/documentCategories';
 
-// Right pane for the "Asked for a person" tab: contact details, AI summary, the
-// last messages, and actions. On mobile (7B.2) it's a full-screen page with Back;
-// the header actions move to a full-width row below.
+// Right pane for a ticket: kind/status badges, the full question and AI summary
+// (not truncated), how to reach the visitor, and an "Add the answer" composer
+// that publishes a knowledge entry + marks the ticket answered (onAnswer).
+// On mobile (7B.2) it's a full-screen page with Back.
+const CATEGORY_OPTIONS = DOC_CATEGORIES.map((c) => ({ value: c.id, label: c.short }));
+
 function ReachRow({ label, value }) {
   return (
     <div className="grid grid-cols-[96px_1fr] items-center gap-4 border-b border-orb-hairline py-3 last:border-b-0 lg:grid-cols-[120px_1fr]">
@@ -12,8 +17,27 @@ function ReachRow({ label, value }) {
   );
 }
 
-export default function PersonDetail({ person, className = '', onBack }) {
+export default function PersonDetail({ person, className = '', onBack, onAnswer }) {
+  const [answer, setAnswer] = useState('');
+  const [category, setCategory] = useState('FAQ');
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState(null); // 'done' | error string
   if (!person) return null;
+
+  const canAnswer = person.status !== 'answered';
+  const publish = async () => {
+    if (!answer.trim() || saving) return;
+    setSaving(true); setResult(null);
+    try {
+      await onAnswer?.({ answer: answer.trim(), category });
+      setResult('done'); setAnswer('');
+    } catch (e) {
+      setResult(e.message || 'Could not publish the answer.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className={`flex flex-col ${className}`}>
       <div className="flex items-start gap-3 border-b border-orb-hairline px-4 py-4 lg:px-6">
@@ -25,10 +49,12 @@ export default function PersonDetail({ person, className = '', onBack }) {
         )}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="orb-card-title text-orb-ink">{person.name}</span>
-            {person.waiting && <Pill tone="yellow">{person.waiting}</Pill>}
+            {person.badges?.map((b) => <Pill key={b.label} tone={b.tone}>{b.label}</Pill>)}
+            {person.waiting && <span className="orb-small text-orb-secondary">{person.waiting}</span>}
           </div>
-          <p className="mt-1 orb-small text-orb-secondary">{person.meta}</p>
+          {/* Full question — not truncated. */}
+          <p className="mt-2 orb-card-title text-orb-ink">{person.query}</p>
+          {person.meta && <p className="mt-1 orb-small text-orb-secondary">{person.meta}</p>}
           {/* Mobile: the two actions move below as a full-width row. */}
           <div className="mt-3 grid grid-cols-2 gap-2 lg:hidden">
             <Button size="onbBack">Open conversation</Button>
@@ -49,21 +75,39 @@ export default function PersonDetail({ person, className = '', onBack }) {
         <div className="mt-2">
           <ReachRow label="Phone" value={person.reach?.phone} />
           <ReachRow label="Email" value={person.reach?.email} />
-          <ReachRow label="Prefers" value={person.reach?.prefers} />
         </div>
-        {/* Mobile: Open in Leads & bookings full-width below the reach rows. */}
         <Button size="onbBack" className="mt-4 lg:hidden">Open in Leads &amp; bookings</Button>
 
+        {/* Full AI summary — not truncated. */}
         {person.summary && (
           <div className="mt-5 rounded-xl bg-orb-subtle px-4 py-3">
-            <p className="flex items-center gap-1.5 orb-small-strong text-orb-ink"><IconSpark size={14} /> AI summary <span className="orb-small text-orb-secondary">· {person.summaryMeta}</span></p>
+            <p className="flex items-center gap-1.5 orb-small-strong text-orb-ink"><IconSpark size={14} /> AI summary</p>
             <p className="mt-1.5 orb-small text-orb-secondary">{person.summary}</p>
           </div>
         )}
 
-        <p className="mt-6 mb-3 orb-body-strong text-orb-ink">Last messages</p>
-        <div className="flex flex-col gap-5">
-          {person.messages?.map((m, i) => <ChatMessage key={i} m={m} />)}
+        {/* Answer composer — publishes a knowledge entry and marks the ticket answered. */}
+        <div className="mt-6 rounded-xl border border-orb-hairline p-4 lg:p-5">
+          <p className="orb-body-strong text-orb-ink">Add the answer</p>
+          <p className="mt-0.5 orb-small text-orb-secondary">Write it once — it&apos;s saved to Knowledge and Orb uses it from the next chat, and this ticket is marked answered.</p>
+          {canAnswer ? (
+            <>
+              <Textarea className="mt-3" rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Write the answer the bot should give…" />
+              <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 orb-small-medium text-orb-secondary">File under</span>
+                  <Select value={category} options={CATEGORY_OPTIONS} onChange={(e) => setCategory(e.target.value)} />
+                </div>
+                <Button variant="primary" size="md" onClick={publish} disabled={saving || !answer.trim()} className="w-full justify-center sm:w-auto">
+                  {saving ? 'Publishing…' : 'Publish answer'}
+                </Button>
+              </div>
+              {result === 'done' && <p className="mt-2 orb-small text-orb-secondary">Published — the bots can use it now.</p>}
+              {result && result !== 'done' && <p className="mt-2 orb-small text-orb-ink">{result}</p>}
+            </>
+          ) : (
+            <p className="mt-2 orb-small text-orb-secondary">This ticket is already answered.</p>
+          )}
         </div>
       </div>
 

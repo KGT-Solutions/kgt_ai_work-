@@ -41,6 +41,12 @@ Single source of truth for making every **Orb-specific** screen responsive
    existing desktop content, STOP and ask the user** how to reconcile before
    touching any wording. Responsive = layout only; copy changes are a separate,
    user-approved decision.
+9. **Desktop ⇄ mobile parity (applies to ALL work, not just the responsive pass).**
+   Any change we make or plan on a **desktop** Orb screen — a new feature, card,
+   toggle, section, field, or layout change — **must also be implemented on the
+   mobile** screen in the same change. Never ship a desktop-only (or mobile-only)
+   addition. New components are built responsive from the start (mobile + desktop),
+   with new elements gated via `lg:`/mobile variants so both breakpoints are covered.
 
 ## Status legend
 - ⬜ Pending — not started
