@@ -212,7 +212,7 @@ export default function LeadsPanel({ ws, onOpenSession }) {
   const usingDemo = !!data && data.counts?.total === 0 && data.leads != null;
   const counts = usingDemo ? DEMO_COUNTS : data?.counts;
   const leads = usingDemo
-    ? DEMO_LEADS.filter((l) => (botFilter === 'all' || l.botType === botFilter) && (statusFilter === 'all' || l.status === statusFilter))
+    ? DEMO_LEADS.filter((l) => (statusFilter === 'all' || l.status === statusFilter))
     : data?.leads;
 
   const label = (opt, n) => (counts ? `${opt.label} (${n})` : opt.label);

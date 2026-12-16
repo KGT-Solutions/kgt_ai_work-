@@ -30,6 +30,9 @@ from a code audit of each page + its `components/orb/*` children (which
 | 🟡 **Pending** (one or more missing) | **9** |
 
 **Pending because of API (mock/partial data):** 9 of 13 pages.
+- **Partial API** (some cards/tabs real): 6 pages — Knowledge, Install, Conversations, Email, **Tickets**, **Overview**.
+- **Full mock** (no API at all): 3 pages — Actions, Leads, Usage.
+
 **Pending because of mobile:** 2 pages (Overview, Knowledge = in progress). *(Leads + Usage mobile done 2026-12-14.)*
 
 ---
@@ -46,13 +49,13 @@ from a code audit of each page + its `components/orb/*` children (which
 
 | Page | Route | Desktop | Mobile | Real API | Status |
 |------|-------|:-------:|:------:|:--------:|:------:|
-| Overview | `/overview` | ✅ | 🟡 | ⬜ mock | 🟡 **Pending** |
+| Overview | `/overview` | ✅ | 🟡 | 🟡 partial | 🟡 **Pending** |
 | Knowledge | `/knowledge` | ✅ | 🟡 | 🟡 partial | 🟡 **Pending** |
 | Actions | `/actions` | ✅ | ✅ | ⬜ mock | 🟡 **Pending** |
 | Test Orb | `/testorb` | ✅ | ✅ | ✅ | ✅ **Completed** |
 | Install | `/install` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
 | Conversations | `/conversations` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
-| Tickets | `/tickets` | ✅ | ✅ | ⬜ mock | 🟡 **Pending** |
+| Tickets | `/tickets` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
 | Leads | `/leads` | ✅ | ✅ | ⬜ mock | 🟡 **Pending** |
 | Usage | `/usage` | ✅ | ✅ | ⬜ mock | 🟡 **Pending** |
 | Email | `/email` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
@@ -63,12 +66,12 @@ from a code audit of each page + its `components/orb/*` children (which
 
 | Page | Mobile | API (what's mock) |
 |------|--------|-------------------|
-| **Overview** | 🟡 reflow pass in progress | **Full mock** — hardcoded `DATA` (readiness 86, 208 enquiries, funnel, charts). No API calls. |
+| **Overview** | 🟡 reflow pass in progress | **Partial** — Sprint 1 renders **two cards only** (rest commented out per `ORB_INTEGRATION_DECISIONS.md`). "When visitors talk to Orb" uses real `ws.getTraffic()`; "Questions per day" (`PatientEnquiriesCard`) still mock `DATA.enquiries`. |
 | **Knowledge** | 🟡 in progress | **Partial** — table `ws.listDocuments()` + readiness `ws.getReadiness()` are real; `AddKnowledgeCard` / some drawer bits still placeholder. |
 | **Actions** | ✅ | **Full mock** — hardcoded `DATA` (templates, integrations, actions). Toggles are local state only; no API. |
 | **Install** | ✅ | **Partial** — `KeysCard` wired to `ws.createApiKey()` / `ws.revokeApiKey()`; `InstallStatusCard` + `SnippetsCard` are mock. |
 | **Conversations** | ✅ (dummy mode) | **Partial** — `real` mode uses `ws.listSessions()` / `ws.getSession()` (`RealConversations`); default `dummy` mode renders hardcoded `DATA`. Mobile pass covered the dummy mode only. |
-| **Tickets** | ✅ | **Full mock** — hardcoded `DATA` (unanswered tickets, person details). No API. |
+| **Tickets** | ✅ | **Partial** — "Asked for a person" tab uses real `ws.listTickets()` + answer composer `ws.answerTicket()`; `demoTickets` is a preview fallback only when the API returns none. "Unanswered" tab still mock `DATA.unanswered`. |
 | **Leads** | ✅ done | **Full mock** — hardcoded `DATA` (leads table + detail). No API. *(only API blocker left)* |
 | **Usage** | ✅ done | **Full mock** — hardcoded `DATA` (figures, spend chart, by-day table). No API. *(only API blocker left)* |
 | **Email** | ✅ | **Partial** — `RecentlySentTable` uses hardcoded `DATA`; `EmailsCard` / `SenderCard` own their form state, no page-level API read. |
