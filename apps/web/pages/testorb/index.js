@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { Banner, Button, Pill, IconPlay } from '../../components/orb';
 import { TestChatCard, KnowledgeReadinessPanel, SourcesCard } from '../../components/orb/testorb';
+import { useDocuments } from '../../components/orb/queries';
 import { clientWorkspace } from '../../lib/api';
 import { categoryLabel } from '../../lib/documentCategories';
 
@@ -82,8 +83,8 @@ export default function TestOrbPage() {
         : 'Not checked yet';
 
   // Knowledge sources ("Knowledge Orb can use") — the tenant's real documents.
-  // Shares the ['orb-documents'] query with the Knowledge page.
-  const { data: docs = [] } = useQuery({ queryKey: ['orb-documents'], queryFn: () => ws.listDocuments() });
+  // Shares the QK.documents query with the Knowledge + Overview pages.
+  const { data: docs = [] } = useDocuments();
   const sources = docs.map((d) => ({
     id: d.id,
     title: d.title,

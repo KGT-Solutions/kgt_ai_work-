@@ -30,8 +30,8 @@ from a code audit of each page + its `components/orb/*` children (which
 | 🟡 **Pending** (one or more missing) | **9** |
 
 **Pending because of API (mock/partial data):** 9 of 13 pages.
-- **Partial API** (some cards/tabs real): 6 pages — Knowledge, Install, Conversations, Email, **Tickets**, **Overview**.
-- **Full mock** (no API at all): 3 pages — Actions, Leads, Usage.
+- **Partial API** (some cards/tabs real): 7 pages — Knowledge, Install, Conversations, Email, **Tickets**, **Overview**, **Leads**.
+- **Full mock** (no API at all): 2 pages — Actions, Usage.
 
 **Pending because of mobile:** 2 pages (Overview, Knowledge = in progress). *(Leads + Usage mobile done 2026-12-14.)*
 
@@ -56,7 +56,7 @@ from a code audit of each page + its `components/orb/*` children (which
 | Install | `/install` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
 | Conversations | `/conversations` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
 | Tickets | `/tickets` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
-| Leads | `/leads` | ✅ | ✅ | ⬜ mock | 🟡 **Pending** |
+| Leads | `/leads` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
 | Usage | `/usage` | ✅ | ✅ | ⬜ mock | 🟡 **Pending** |
 | Email | `/email` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
 
@@ -72,7 +72,7 @@ from a code audit of each page + its `components/orb/*` children (which
 | **Install** | ✅ | **Partial** — `KeysCard` wired to `ws.createApiKey()` / `ws.revokeApiKey()`; `InstallStatusCard` + `SnippetsCard` are mock. |
 | **Conversations** | ✅ (dummy mode) | **Partial** — `real` mode uses `ws.listSessions()` / `ws.getSession()` (`RealConversations`); default `dummy` mode renders hardcoded `DATA`. Mobile pass covered the dummy mode only. |
 | **Tickets** | ✅ | **Partial** — "Asked for a person" tab uses real `ws.listTickets()` + answer composer `ws.answerTicket()`; `demoTickets` is a preview fallback only when the API returns none. "Unanswered" tab still mock `DATA.unanswered`. |
-| **Leads** | ✅ done | **Full mock** — hardcoded `DATA` (leads table + detail). No API. *(only API blocker left)* |
+| **Leads** | ✅ done | **Partial** — the **list** is real: `ws.listLeads({ status })` with New/Contacted status filter and All / From chat / Consultancy-form tabs (trimmed to what the backend has; booking/branch/date-range dropped). The **detail drawer** still renders mock `DATA.leadDetail` — wire with `ws.getSession()` + `ws.updateLeadStatus()` next. |
 | **Usage** | ✅ done | **Full mock** — hardcoded `DATA` (figures, spend chart, by-day table). No API. *(only API blocker left)* |
 | **Email** | ✅ | **Partial** — `RecentlySentTable` uses hardcoded `DATA`; `EmailsCard` / `SenderCard` own their form state, no page-level API read. |
 

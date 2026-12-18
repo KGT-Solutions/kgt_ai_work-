@@ -7,6 +7,7 @@ import {
   ScanWebsiteDrawer, UploadFilesDrawer, WriteEntryDrawer
 } from '../../components/orb/knowledge';
 import { Toast } from '../../components/orb';
+import { useDocuments, QK } from '../../components/orb/queries';
 import { clientWorkspace } from '../../lib/api';
 import { categoryLabel } from '../../lib/documentCategories';
 import { botScopeLabel } from '../../lib/botScopes';
@@ -76,7 +77,7 @@ export default function KnowledgePage() {
   // Real documents for the table.
   const qc = useQueryClient();
   const ws = useMemo(() => clientWorkspace(), []);
-  const { data: docs = [], isLoading, error } = useQuery({ queryKey: ['orb-documents'], queryFn: () => ws.listDocuments() });
+  const { data: docs = [], isLoading, error } = useDocuments();
 
   // Readiness report (per-bot training). getReadiness is a cheap read of the
   // saved report (no AI call); poll while a background audit is running.
@@ -128,7 +129,7 @@ export default function KnowledgePage() {
   const deleteEntry = async (entry) => {
     try {
       await ws.deleteDocument(entry.id);
-      qc.invalidateQueries({ queryKey: ['orb-documents'] });
+      qc.invalidateQueries({ queryKey: QK.documents });
       qc.invalidateQueries({ queryKey: ['orb-readiness'] });
       setToast({ message: `Deleted “${entry.title}”` });
     } catch (err) {

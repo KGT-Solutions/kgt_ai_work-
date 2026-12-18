@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Drawer, Button, Pill, Select, cx } from '..';
+import { QK } from '../queries';
 import { IconUpload, IconFile } from '../icons';
 import { DOC_CATEGORIES } from '../../../lib/documentCategories';
 import { clientWorkspace } from '../../../lib/api';
@@ -66,7 +67,7 @@ export default function UploadFilesDrawer({ open, onClose }) {
         patch(it.id, { status: 'error', tone: 'yellow', detail: err.message || 'Upload failed' });
       }
     }
-    qc.invalidateQueries({ queryKey: ['orb-documents'] });
+    qc.invalidateQueries({ queryKey: QK.documents });
     qc.invalidateQueries({ queryKey: ['orb-readiness'] });
     setBusy(false);
   };

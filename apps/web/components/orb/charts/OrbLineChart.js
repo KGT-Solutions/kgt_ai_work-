@@ -10,13 +10,13 @@ import { ORB, axisTick, OrbTooltip } from './orbChartTheme';
 //   series: [{ key, label, color?, dashed? }]
 //   xKey:   key for the category axis (default 'x')
 export default function OrbLineChart({
-  data, series, xKey = 'x', height = 240, valueFormatter, hideY = false
+  data, series, xKey = 'x', height = 240, valueFormatter, hideY = false, xTick, xAxisHeight
 }) {
   return (
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: hideY ? 0 : -12 }}>
         <CartesianGrid vertical={false} stroke={ORB.hairline} />
-        <XAxis dataKey={xKey} tickLine={false} axisLine={{ stroke: ORB.hairline }} tick={axisTick} dy={6} />
+        <XAxis dataKey={xKey} tickLine={false} axisLine={{ stroke: ORB.hairline }} tick={xTick || axisTick} dy={6} height={xAxisHeight} />
         {!hideY && <YAxis tickLine={false} axisLine={false} tick={axisTick} width={34} />}
         <Tooltip
           cursor={{ stroke: ORB.stroke, strokeDasharray: '3 3' }}

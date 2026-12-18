@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Drawer, Sheet, Field, Input, Textarea, Select, Checkbox, Button, NoticeBox, MobileIcon, cx } from '..';
+import { QK } from '../queries';
 import { IconCheck, IconChevronRight } from '../icons';
 import { DOC_CATEGORIES, DEFAULT_CATEGORY } from '../../../lib/documentCategories';
 import { useAnalyzeUrl } from '../../../lib/onboarding';
@@ -96,7 +97,7 @@ export default function ScanWebsiteDrawer({ open, onClose, onAdded, onUploadInst
     setNotice('');
     try {
       await Promise.all(included.map((p) => ws.createDocument({ title: p.title, content: p.content, category: p.category })));
-      qc.invalidateQueries({ queryKey: ['orb-documents'] });
+      qc.invalidateQueries({ queryKey: QK.documents });
       qc.invalidateQueries({ queryKey: ['orb-readiness'] });
       onAdded?.(included.length); // 2B.4 — "N pages added to Knowledge" toast
       onClose?.();

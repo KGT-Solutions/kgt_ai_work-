@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import Head from 'next/head';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { clientWorkspace } from '../../lib/api';
 import { Segmented, cx } from '../../components/orb';
+import { useTickets, QK } from '../../components/orb/queries';
 import { TicketList, PersonDetail, EscalationConfig, TicketsEmptyState } from '../../components/orb/tickets';
 
 // ── Tickets → real support tickets (ws.listTickets). Each row shows kind +
@@ -58,10 +59,7 @@ export default function TicketsPage() {
   // "Asked for a person" tab — real support tickets (kind human_request), oldest
   // first ("longest waiting").
   const ws = useMemo(() => clientWorkspace(), []);
-  const { data: tickets, isLoading: ticketsLoading, error: ticketsError } = useQuery({
-    queryKey: ['orb-tickets'],
-    queryFn: () => ws.listTickets()
-  });
+  const { data: tickets, isLoading: ticketsLoading, error: ticketsError } = useTickets();
   const personTickets = useMemo(
     () => (tickets || []).slice().sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)),
     [tickets]
@@ -69,7 +67,7 @@ export default function TicketsPage() {
   const qc = useQueryClient();
   const answerMutation = useMutation({
     mutationFn: ({ id, answer, category }) => ws.answerTicket(id, { answer, category }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['orb-tickets'] })
+    onSuccess: () => qc.invalidateQueries({ queryKey: QK.tickets })
   });
   const personItems = personTickets.map(toPersonItem);
   const selectedTicket = personTickets.find((t) => t.id === selP) || personTickets[0] || null;

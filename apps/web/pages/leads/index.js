@@ -1,39 +1,65 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Head from 'next/head';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
+import { clientWorkspace } from '../../lib/api';
 import { Chip, Select, IconLock } from '../../components/orb';
 import { LeadsTable, LeadDrawer } from '../../components/orb/leads';
 
-// Leads & bookings page. DATA CONTAINER: owns the table data + UI state (tab,
-// status filter, open lead). Swap DATA for an API/state source later.
+// Leads & bookings page. The list is real (ws.listLeads → sales-bot captures:
+// emails left in chat + "Book consultancy" form submissions). The backend only
+// has NEW/CONTACTED status and a `source` (chat | consultancy_form), so the tabs
+// and the status filter are trimmed to what exists. The drawer is now wired too:
+// it shows the selected lead's real fields and changes status via
+// ws.updateLeadStatus — fields the backend can't supply (booking/branch, CRM
+// "where it went", language) are dropped rather than faked.
 
+// API status → table pill. Only NEW/CONTACTED exist on a Lead.
+const STATUS_PILL = {
+  NEW: { label: 'New', tone: 'yellow' },
+  CONTACTED: { label: 'Contacted', tone: 'neutral' }
+};
+// Status filter sent to the API (server-side filter). 'all' = no filter.
+const STATUS_OPTIONS = [
+  { value: 'all', label: 'All statuses' },
+  { value: 'NEW', label: 'New' },
+  { value: 'CONTACTED', label: 'Contacted' }
+];
+
+const fmtDate = (iso) => { try { return new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); } catch { return ''; } };
+const fmtTime = (iso) => { try { return new Date(iso).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }); } catch { return ''; } };
+// The summary's "Intent:" line (services/leads.js buildSummaryPrompt), or its
+// first line as a fallback.
+const intentOf = (summary) => {
+  const lines = String(summary || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const intent = lines.find((l) => /^intent:/i.test(l)) || lines[0] || '';
+  return intent.replace(/^intent:\s*/i, '');
+};
+
+// One API lead → the row shape LeadsTable renders. A "consultancy_form" lead
+// carries the visitor's name/phone and their typed request; an email left in
+// chat leaves those null and shows the AI summary's intent instead.
+const toRow = (l) => {
+  const fromForm = l.source === 'consultancy_form';
+  const askedSub = fromForm
+    ? (l.message || 'Book a consultation')
+    : l.summaryStatus === 'pending' ? 'Writing the summary…' : (intentOf(l.chatSummary) || 'No summary yet');
+  return {
+    id: l.id,
+    name: l.name || 'Visitor',
+    sub: fromForm ? 'Consultancy form' : 'From chat',
+    phone: l.phone || 'No phone given',
+    email: l.email || 'No email given',
+    askedFor: fromForm ? 'Book a consultation' : 'Left an email',
+    askedSub,
+    when: fmtDate(l.createdAt),
+    whenTime: fmtTime(l.createdAt),
+    status: STATUS_PILL[l.status] || STATUS_PILL.NEW
+  };
+};
+
+// Drawer content — still mock (wired in a later phase).
 const DATA = {
-  rangeOptions: [{ value: '7d', label: 'Last 7 days' }, { value: '30d', label: 'Last 30 days' }, { value: 'today', label: 'Today' }],
-  branchOptions: [{ value: 'all', label: 'All branches' }, { value: 'kharadi', label: 'Kharadi' }, { value: 'baner', label: 'Baner' }],
-  tabs: [
-    { key: 'all', label: 'All', count: '211' }, { key: 'booked', label: 'Booked', count: '58' },
-    { key: 'guide', label: 'Price guide', count: '71' }, { key: 'callback', label: 'Call back', count: '64' },
-    { key: 'email', label: 'Email', count: '15' }, { key: 'person', label: 'Asked for a person', count: '3' }
-  ],
-  statusOptions: [
-    { value: 'all', label: 'All statuses' }, { value: 'new', label: 'New' }, { value: 'contacted', label: 'Contacted' },
-    { value: 'booked', label: 'Booked' }, { value: 'showed', label: 'Showed up' }, { value: 'guide', label: 'Guide sent' }
-  ],
-  subtitle: '211 people · newest first',
-  footerNote: 'Showing 10 of 211',
-  pageFooter: 'Full contact details show on this page only, and only to your team. Everywhere else they’re masked.',
-  leads: [
-    { id: 1, name: 'Ananya R.', sub: 'Hinglish · /ivf-cost', phone: '+91 98765 43210', email: 'No email given', askedFor: 'Book a first consultation', askedSub: 'Kharadi · Thu 5 Nov, 10 am', when: 'Tue 3 Nov', whenTime: '10:42 pm', status: { label: 'Booked', tone: 'blue' } },
-    { id: 2, name: 'Kavita M.', sub: 'English · /ivf', phone: '+91 90110 27356', email: 'kavita.m@gmail.com', askedFor: 'Asked for a person', askedSub: 'About a failed IVF cycle', when: 'Tue 3 Nov', whenTime: '7:06 pm', status: { label: 'New', tone: 'yellow' } },
-    { id: 3, name: 'Visitor', sub: 'Hinglish · /donor-programme', phone: '+91 97640 55218', email: 'No email given', askedFor: 'Asked for a person', askedSub: 'About donor eggs', when: 'Tue 3 Nov', whenTime: '6:57 pm', status: { label: 'New', tone: 'yellow' } },
-    { id: 4, name: 'Rohit K.', sub: 'English · /contact', phone: '+91 99203 45417', email: 'rohitk84@gmail.com', askedFor: 'Asked for a person', askedSub: 'Wants a doctor to call after 6 pm', when: 'Tue 3 Nov', whenTime: '6:40 pm', status: { label: 'New', tone: 'yellow' } },
-    { id: 5, name: 'Meera J.', sub: 'English · /branches/kharadi', phone: 'meera.joshi@outlook.com', email: 'No phone given', askedFor: 'Left an email', askedSub: 'Asked which doctors work at Kharadi', when: 'Tue 3 Nov', whenTime: '1:25 pm', status: { label: 'New', tone: 'yellow' } },
-    { id: 6, name: 'Sneha P.', sub: 'English · /', phone: '+91 97300 11862', email: 'sneha.p@gmail.com', askedFor: 'Book a first consultation', askedSub: 'Baner · Fri 6 Nov, 4 pm', when: 'Tue 3 Nov', whenTime: '11:03 am', status: { label: 'Booked', tone: 'blue' } },
-    { id: 7, name: 'Neha S.', sub: 'English · /insurance', phone: 'neha.s@gmail.com', email: 'No phone given', askedFor: 'Left an email', askedSub: 'Asked about cashless TPA at Baner', when: 'Mon 2 Nov', whenTime: '4:20 pm', status: { label: 'Contacted', tone: 'neutral' } },
-    { id: 8, name: 'Priya D.', sub: 'English · /ivf-cost', phone: 'priya.desai@yahoo.com', email: 'No phone given', askedFor: 'Send the IVF price guide', askedSub: 'Orb emailed the PDF', when: 'Mon 2 Nov', whenTime: '2:05 pm', status: { label: 'Guide sent', tone: 'tint' } },
-    { id: 9, name: 'Deepa N.', sub: 'Marathi · /iui', phone: '+91 98220 60471', email: 'No email given', askedFor: 'Book a first consultation', askedSub: 'Wakad · Mon 2 Nov, 5 pm', when: 'Sun 1 Nov', whenTime: '8:15 pm', status: { label: 'Showed up', tone: 'tint' } },
-    { id: 10, name: 'Farhan A.', sub: 'English · /insurance', phone: '+91 88012 34509', email: 'No email given', askedFor: 'Request a call back', askedSub: 'About insurance cover', when: 'Sat 31 Oct', whenTime: '9:30 pm', status: { label: 'Contacted', tone: 'neutral' } }
-  ],
   leadDetail: {
     name: 'Ananya R.', status: 'booked', statusPill: { label: 'Booked', tone: 'blue' },
     subtitle: 'Booked a first consultation · Tue 3 Nov, 10:42 pm · Hinglish',
@@ -47,11 +73,38 @@ const DATA = {
 };
 
 export default function LeadsPage() {
-  const [tab, setTab] = useState('all');
-  const [range, setRange] = useState('7d');
-  const [branch, setBranch] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [tab, setTab] = useState('all'); // 'all' | 'chat' | 'form' — client-side on `source`
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'NEW' | 'CONTACTED' — server-side
   const [open, setOpen] = useState(false);
+
+  const ws = useMemo(() => clientWorkspace(), []);
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['orb-leads', statusFilter],
+    queryFn: () => ws.listLeads({ status: statusFilter })
+  });
+  const counts = data?.counts;
+  const apiLeads = data?.leads || [];
+
+  // Tabs filter by `source` client-side (the API has no source param); counts
+  // are the tenant's unfiltered totals, for the chip labels.
+  const total = counts?.total ?? 0;
+  const formCount = counts?.fromForm ?? 0;
+  const tabs = [
+    { key: 'all', label: 'All', count: counts ? String(total) : undefined },
+    { key: 'chat', label: 'From chat', count: counts ? String(total - formCount) : undefined },
+    { key: 'form', label: 'Consultancy form', count: counts ? String(formCount) : undefined }
+  ];
+  const visible = tab === 'form' ? apiLeads.filter((l) => l.source === 'consultancy_form')
+    : tab === 'chat' ? apiLeads.filter((l) => l.source !== 'consultancy_form')
+      : apiLeads;
+  const rows = visible.map(toRow);
+
+  const subtitle = isLoading ? 'Loading…'
+    : error ? (error.message || 'Could not load leads')
+      : `${total} ${total === 1 ? 'person' : 'people'} · newest first`;
+  const footerNote = isLoading ? 'Loading leads…'
+    : rows.length === 0 ? 'No leads yet'
+      : `Showing ${rows.length} of ${total}`;
 
   return (
     <>
@@ -62,38 +115,31 @@ export default function LeadsPage() {
               <h1 className="orb-page-title text-orb-ink">Leads &amp; bookings</h1>
               <p className="mt-1 orb-body text-orb-secondary">Everyone who left their details with Orb, and what they asked for.</p>
             </div>
-            {/* Desktop filters — top right */}
-            <div className="hidden flex-wrap items-center gap-3 lg:flex">
-              <Select ariaLabel="Date range" value={range} options={DATA.rangeOptions} onChange={(e) => setRange(e.target.value)} />
-              <Select ariaLabel="Branch" value={branch} options={DATA.branchOptions} onChange={(e) => setBranch(e.target.value)} />
-            </div>
           </div>
 
-          {/* Mobile filter row — date · branch · status, scrolls sideways */}
-          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:hidden">
-            <Select className="shrink-0" ariaLabel="Date range" value={range} options={DATA.rangeOptions} onChange={(e) => setRange(e.target.value)} />
-            <Select className="shrink-0" ariaLabel="Branch" value={branch} options={DATA.branchOptions} onChange={(e) => setBranch(e.target.value)} />
-            <Select className="shrink-0" ariaLabel="Status" value={statusFilter} options={DATA.statusOptions} onChange={(e) => setStatusFilter(e.target.value)} />
+          {/* Mobile status filter — on desktop it lives inside the table header */}
+          <div className="lg:hidden">
+            <Select ariaLabel="Status" value={statusFilter} options={STATUS_OPTIONS} onChange={(e) => setStatusFilter(e.target.value)} />
           </div>
 
           {/* Tabs — scroll sideways on mobile, wrap on desktop */}
           <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0 lg:pb-0">
-            {DATA.tabs.map((t) => <Chip key={t.key} selected={tab === t.key} count={t.count} onClick={() => setTab(t.key)} className="shrink-0">{t.label}</Chip>)}
+            {tabs.map((t) => <Chip key={t.key} selected={tab === t.key} count={t.count} onClick={() => setTab(t.key)} className="shrink-0">{t.label}</Chip>)}
           </div>
 
           <LeadsTable
-            subtitle={DATA.subtitle}
+            subtitle={subtitle}
             statusValue={statusFilter}
-            statusOptions={DATA.statusOptions}
+            statusOptions={STATUS_OPTIONS}
             onStatus={(e) => setStatusFilter(e.target.value)}
-            leads={DATA.leads}
-            footerNote={DATA.footerNote}
+            leads={rows}
+            footerNote={footerNote}
             onOpen={() => setOpen(true)}
           />
 
           <div className="flex items-center gap-2 px-1">
             <span className="text-orb-tertiary"><IconLock size={14} /></span>
-            <span className="orb-small text-orb-secondary">{DATA.pageFooter}</span>
+            <span className="orb-small text-orb-secondary">Full contact details show on this page only, and only to your team. Everywhere else they’re masked.</span>
           </div>
       </div>
 

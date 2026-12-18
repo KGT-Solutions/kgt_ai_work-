@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Drawer, Field, Input, Textarea, Select, Button } from '..';
+import { QK } from '../queries';
 import { DOC_CATEGORIES, DEFAULT_CATEGORY } from '../../../lib/documentCategories';
 import { clientWorkspace } from '../../../lib/api';
 
@@ -38,7 +39,7 @@ export default function WriteEntryDrawer({ open, onClose, entry }) {
     try {
       if (editing) await ws.updateDocument(entry.id, { title: title.trim(), content: text, category });
       else await ws.createDocument({ title: title.trim(), content: text, category });
-      qc.invalidateQueries({ queryKey: ['orb-documents'] });
+      qc.invalidateQueries({ queryKey: QK.documents });
       qc.invalidateQueries({ queryKey: ['orb-readiness'] });
       onClose?.();
     } catch (err) {

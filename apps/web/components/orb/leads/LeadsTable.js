@@ -65,7 +65,7 @@ export default function LeadsTable({ subtitle, statusValue, statusOptions = [], 
 
       <div className="flex flex-col gap-3 py-4 lg:flex-row lg:items-center lg:justify-between lg:px-6">
         <span className="orb-small text-orb-secondary">{footerNote}</span>
-        <Button onClick={onLoadMore} className="w-full lg:w-auto">Load more</Button>
+        {onLoadMore && <Button onClick={onLoadMore} className="w-full lg:w-auto">Load more</Button>}
       </div>
     </div>
   );
