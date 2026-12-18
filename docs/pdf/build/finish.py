@@ -3,6 +3,10 @@ import fitz, sys
 PREFIX = sys.argv[1] if len(sys.argv) > 1 else 'process-flow'
 OUT = sys.argv[2] if len(sys.argv) > 2 else '../KGT-AI-Hub-Process-Flow.pdf'
 TITLE = sys.argv[3] if len(sys.argv) > 3 else 'KGT AI Hub — End-to-End Process Flow'
+# Optional, so each document carries its own metadata instead of the Process
+# Flow's. Defaults keep every existing build command working unchanged.
+SUBJECT = sys.argv[4] if len(sys.argv) > 4 else 'Platform documentation: the end-to-end process flow, signup to follow-up'
+KEYWORDS = sys.argv[5] if len(sys.argv) > 5 else 'KGT AI Hub, process flow, support bot, sales bot, ai.kgt.solutions'
 
 doc = fitz.open()
 bleed, body = fitz.open(f'{PREFIX}-bleed.pdf'), fitz.open(f'{PREFIX}-body.pdf')
@@ -15,8 +19,8 @@ doc.insert_pdf(bleed, from_page=1, to_page=1)
 doc.set_metadata({
     'title': TITLE,
     'author': 'KGT Solutions',
-    'subject': 'Platform documentation: the end-to-end process flow, signup to follow-up',
-    'keywords': 'KGT AI Hub, process flow, support bot, sales bot, ai.kgt.solutions',
+    'subject': SUBJECT,
+    'keywords': KEYWORDS,
     'creator': 'KGT Solutions'
 })
 

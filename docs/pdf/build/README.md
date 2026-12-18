@@ -53,11 +53,37 @@ python3 finish.py process-flow ../KGT-AI-Hub-Process-Flow.pdf "KGT AI Hub — En
 python3 build_specifications.py
 DOC_FOOTER='KGT AI HUB &nbsp;&middot;&nbsp; SPECIFICATIONS &amp; FEATURES' node render.js specifications
 python3 finish.py specifications ../KGT-AI-Hub-Specifications.pdf "KGT AI Hub — Product Specifications & Features"
+
+# Commerce Integration
+python3 build_commerce_integration.py
+DOC_FOOTER='KGT AI HUB &nbsp;&middot;&nbsp; COMMERCE INTEGRATION' node render.js commerce-integration
+python3 finish.py commerce-integration ../KGT-AI-Hub-Commerce-Integration.pdf "KGT AI Hub — Commerce Integration"
+
+# Product Specifications & Roadmap
+python3 build_roadmap.py
+DOC_FOOTER='KGT ORB &nbsp;&middot;&nbsp; PRODUCT SPECIFICATIONS &amp; ROADMAP' node render.js roadmap
+python3 finish.py roadmap ../KGT-Orb-Specifications-Roadmap.pdf "KGT Orb — Product Specifications & Roadmap" \
+  "Product documentation: the feature catalogue by plan tier and the dependency-ordered roadmap" \
+  "KGT Orb, roadmap, product specifications, support bot, sales bot, ai.kgt.solutions"
 ```
+
+`finish.py` takes two optional arguments after the title — the PDF's subject and
+keywords. Omitted, they fall back to the Process Flow's, which is why a new document
+should pass its own.
 
 `brandpdf.py` holds the shared brand layout; each `build_*.py` is just that
 document's source file and cover copy. A new document is a new config, not a
 new stylesheet.
+
+### `'flow': True`
+
+By default every section starts a new page, which suits a long document whose
+sections each fill one. A catalogue of short sections instead leaves most of
+each page blank. Setting `'flow': True` in the config lets sections run on,
+keeps a heading from being stranded at the foot of a page, and lets the first
+section follow the contents page rather than being pushed past it. Opt-in:
+without the key nothing changes, so the other three documents are unaffected.
+`build_roadmap.py` is the only one that sets it.
 
 ## Screenshots
 

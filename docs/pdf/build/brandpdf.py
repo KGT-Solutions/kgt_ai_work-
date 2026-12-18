@@ -246,6 +246,39 @@ body { counter-reset: fig; }
 """
 
 
+# Opt-in with `'flow': True` in a document's config. The default `.sec` rule
+# gives every section its own page, which suits a long document whose sections
+# each fill one. A catalogue of short sections instead leaves most of each page
+# blank, so flow mode lets sections run on, and only keeps a heading from being
+# stranded at the foot of a page.
+FLOW_CSS = r"""
+/* The contents page ends where its content ends: the first section follows the
+   intro instead of being pushed to a page of its own, which would strand the
+   intro on a near-empty page. */
+.toc-page { page-break-after: auto; }
+.toc-page + .sec .sec-head { margin-top: 11mm; }
+
+/* A longer contents list still has to fit its page. */
+.toc-page li { padding: 2.2mm 0; }
+.toc-page li a { font-size: 9.8pt; }
+.page-title + .sub { margin: 2mm 0 6mm; }
+.lede { font-size: 9.4pt; line-height: 1.55; }
+
+.sec { page-break-before: auto; }
+.sec + .sec .sec-head { margin-top: 11mm; }
+/* Never leave a section heading, or a heading without its first content, alone
+   at the bottom of a page. */
+.sec-head { page-break-after: avoid; page-break-inside: avoid; }
+.sec-head + * { page-break-before: avoid; }
+p, li { orphans: 2; widows: 2; }
+table { page-break-inside: auto; }
+/* A table is usually introduced by the line above it ("What is new:", "Where each
+   page stands"). Keep that line with the table instead of leaving it alone at the
+   foot of a page. Advisory: Chrome drops it when the table cannot fit either way. */
+table { page-break-before: avoid; }
+"""
+
+
 def build(cfg):
     """cfg keys: source, prefix, kicker, title_lines, lede, meta, back, doc_title."""
     src = ROOT / cfg['source']
@@ -346,7 +379,7 @@ def build(cfg):
 <html lang="en"><head><meta charset="utf-8">
 <title>{cfg['doc_title']}</title>
 <link rel="stylesheet" href="assets/fonts.css">
-<style>{CSS}</style>
+<style>{CSS}{FLOW_CSS if cfg.get('flow') else ''}</style>
 </head><body>
 
 <div class="cover">

@@ -12,6 +12,7 @@ and a Sales bot on its own content and embeds them on its website.
 | Embedding a bot on a website | [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md) |
 | On call | [OPERATIONS_RUNBOOK.md](OPERATIONS_RUNBOOK.md) |
 | Explaining what the product does | [SPECIFICATIONS.md](SPECIFICATIONS.md) |
+| Asking what is built and what is next | [ROADMAP.md](ROADMAP.md) |
 | Looking up a field, env var or endpoint | [DOCUMENTATION.md](../DOCUMENTATION.md) |
 | Writing or running tests | [TESTING.md](../TESTING.md) |
 | Just trying to run it | [README.md](../README.md) |
@@ -23,7 +24,9 @@ and a Sales bot on its own content and embeds them on its website.
 | [README.md](../README.md) | what it is, how to run it, the security model in brief | everyone |
 | [docs/PROCESS_FLOW.md](PROCESS_FLOW.md) | end-to-end process flow: the seven stages, every decision point, the data written at each step, and a code index | engineers, product, support |
 | [docs/SPECIFICATIONS.md](SPECIFICATIONS.md) | product specifications and features: every capability, limit and threshold, illustrated with screenshots of the live platform | sales, prospects, engineering, QA |
-| [docs/pdf/](pdf/) | both documents as branded PDFs for sharing — [Process Flow](pdf/KGT-AI-Hub-Process-Flow.pdf) and [Specifications](pdf/KGT-AI-Hub-Specifications.pdf); rebuild with [docs/pdf/build](pdf/build/) after editing the markdown | anyone outside the repo |
+| [docs/ROADMAP.md](ROADMAP.md) | product specifications and roadmap: every feature by plan tier (Basic, Subscription, Platform), what is shipped but not switched on, and the seven remaining initiatives in dependency order | leadership, sales, product, engineering |
+| [docs/COMMERCE_INTEGRATION.md](COMMERCE_INTEGRATION.md) | connecting a tenant's Shopify or WooCommerce store: verified visitor identity, the two connectors, Shopify Partner app registration, and the rules governing customer data in a conversation | engineers, product |
+| [docs/pdf/](pdf/) | the long-form documents as branded PDFs for sharing — [Process Flow](pdf/KGT-AI-Hub-Process-Flow.pdf), [Specifications](pdf/KGT-AI-Hub-Specifications.pdf), [Commerce Integration](pdf/KGT-AI-Hub-Commerce-Integration.pdf) and [Specifications & Roadmap](pdf/KGT-Orb-Specifications-Roadmap.pdf); rebuild with [docs/pdf/build](pdf/build/) after editing the markdown | anyone outside the repo |
 | [docs/DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | local setup, repository map, conventions, how to make common changes, debugging | engineers |
 | [docs/INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md) | the embed widget, the chat API, sessions, key rotation, CSP, go-live checklist | developers at customer companies |
 | [docs/OPERATIONS_RUNBOOK.md](OPERATIONS_RUNBOOK.md) | routine checks, incident procedures, tenant lifecycle, backup/restore, scaling limits | whoever runs the deployment |

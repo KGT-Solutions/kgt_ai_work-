@@ -9,7 +9,7 @@ reference view (schema fields, env vars, API tables) see
 [DOCUMENTATION.md](../DOCUMENTATION.md); for the test view see
 [TESTING.md](../TESTING.md).
 
-*Describes the platform at commit `0b03e3c` (16 October 2026). When behaviour changes, update the section that quotes the number.*
+*Describes the platform at commit `3548489` (19 October 2026). When behaviour changes, update the section that quotes the number.*
 
 ## Contents
 
@@ -49,8 +49,11 @@ flowchart TD
 ```
 
 The loop at the bottom is the point of the product: what the bots could not
-answer shows up as tickets and gaps in the dashboard, the company adds the
-missing content, and the next readiness audit scores higher.
+answer shows up as tickets and in the **Improvements** view — each entry a real
+visitor's question paired with the weak reply it got — the company adds the
+missing content, and the next readiness audit scores higher. Every conversation
+is summarised whether or not it produced a lead, so the loop is fed by all
+traffic, not just the visitors who left an email.
 
 ### Stage summary
 
@@ -570,7 +573,7 @@ waits on them and never fails because of them.
 | Documents | every document, its category and "Used by"; add / scrape / upload / edit | `GET/POST/PATCH/DELETE /documents`, `POST /scrape` |
 | Test bots | chat sandbox with starter questions, plus the knowledge split | `POST /chat`, `GET /faqs`, `GET /knowledge/distribution` |
 | Tickets | what the bots could not answer | `GET /tickets` |
-| Leads | captured emails, AI summaries, NEW/CONTACTED | `GET /leads`, `PATCH /leads/:id` |
+| Leads & Summaries | three views — **Leads** (captured emails, AI summaries, NEW/CONTACTED), **Sessions** (every conversation summarised) and **Improvements** (weak answers, with their questions) | `GET /leads`, `PATCH /leads/:id`, `GET /sessions`, `GET /improvements`, `GET/PATCH /notifications` |
 | Usage | tokens, estimated cost, cache savings, daily chart | `GET /usage`, `/usage/daily` |
 | Keys | issue, label, revoke | `GET/POST /api-keys`, `DELETE /api-keys/:id` |
 

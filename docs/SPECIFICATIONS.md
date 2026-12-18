@@ -7,7 +7,7 @@ Every figure in this document is a screenshot of the running production
 platform, and every limit, threshold and weight quoted is the value in the
 shipping code.
 
-*Describes the platform at commit `0b03e3c` (16 October 2026). When behaviour changes, update the section that quotes the number.*
+*Describes the platform at commit `3548489` (19 October 2026). When behaviour changes, update the section that quotes the number.*
 
 ## Contents
 
@@ -19,14 +19,15 @@ shipping code.
 6. [Training readiness audit](#6-training-readiness-audit)
 7. [Deployment and integration](#7-deployment-and-integration)
 8. [Lead capture and follow-up](#8-lead-capture-and-follow-up)
-9. [Tickets and human handoff](#9-tickets-and-human-handoff)
-10. [Analytics and cost control](#10-analytics-and-cost-control)
-11. [Security specification](#11-security-specification)
-12. [Technical specification](#12-technical-specification)
-13. [API specification](#13-api-specification)
-14. [Non-functional specification](#14-non-functional-specification)
-15. [Roles and permissions](#15-roles-and-permissions)
-16. [Constraints and limitations](#16-constraints-and-limitations)
+9. [Conversation intelligence](#9-conversation-intelligence)
+10. [Tickets and human handoff](#10-tickets-and-human-handoff)
+11. [Analytics and cost control](#11-analytics-and-cost-control)
+12. [Security specification](#12-security-specification)
+13. [Technical specification](#13-technical-specification)
+14. [API specification](#14-api-specification)
+15. [Non-functional specification](#15-non-functional-specification)
+16. [Roles and permissions](#16-roles-and-permissions)
+17. [Constraints and limitations](#17-constraints-and-limitations)
 
 ---
 
@@ -436,7 +437,84 @@ waits on them and never fails because of them.
 
 ---
 
-## 9. Tickets and human handoff
+## 9. Conversation intelligence
+
+Lead capture covers the visitors who leave an email. Most do not — so every
+conversation is summarised too, and the ones the bots handled badly are
+collected into a work list. Both sit under **Leads & Summaries**, alongside the
+leads themselves.
+
+### 9.1 Session history
+
+![Session history: every conversation with an AI summary of what the visitor wanted and how it ended.](figures/fig-sessions.png)
+
+Each row is one conversation with one visitor, carrying its bot, message count,
+start time, whether it produced a lead, and a one-line statement of intent and
+outcome.
+
+| Property | Specification |
+|---|---|
+| Coverage | Every conversation, not only those that produced a lead |
+| Summary trigger | 2 minutes after the last message, or immediately when the widget reports its page closing |
+| Worker | A background sweep every 60 s picks up idle conversations whose summary is missing or older than their last message |
+| Restart safety | The sweep reads the database, not in-memory timers — a restart loses nothing |
+| Backlog guard | Only conversations active in the last 24 hours are picked up, in batches of 10, so a migration or a long outage cannot become a burst of model calls |
+| Minimum length | 2 messages — a greeting and its reply are not worth summarising |
+| Cost | One model call per conversation; a conversation that produced a lead reuses the lead's summary rather than paying twice |
+| Filters | All bots · Sales · Support |
+| Paging | 30 per page, cursor-based |
+
+Opening a conversation shows the structured summary and the full transcript:
+
+![A conversation: intent, key questions, outcome and follow-up actions, with the lead and transcript beneath. The visitor's address is redacted here.](figures/fig-session-detail.png)
+
+| Field | Content |
+|---|---|
+| Intent | What the visitor was trying to do |
+| Key questions | What they actually asked |
+| Outcome | How it ended — answered, unanswered, handed to the team, or email captured |
+| Follow-up actions | What someone on the team should do next |
+| Lead | The captured address, with **Email** and **Mark contacted** |
+| Transcript | Every message, expandable |
+
+**Rewrite** re-runs the summary on demand, for a conversation that carried on
+after its summary was written.
+
+### 9.2 Improvements
+
+![Improvements: the questions the bots answered badly, each with the reply that was actually given.](figures/fig-improvements.png)
+
+The same signal that fills the Tickets page, grouped by conversation and shown
+with its evidence — so a content gap is a work list rather than a hunt.
+
+| Property | Specification |
+|---|---|
+| A reply qualifies when | It scored below `IMPROVEMENT_CONFIDENCE_BELOW` (25 % by default), **or** it was not answered from the documents at all |
+| Grouping | By conversation, most recently affected first |
+| Per conversation | The lowest confidence seen, how many weak answers it held, and up to 10 of them |
+| Each weak answer shows | The visitor's question, the reply the bot gave, and the confidence behind it |
+| Filters | All bots · Sales · Support |
+| Paging | 20 conversations per page |
+| Action | **Open session** jumps to the full conversation |
+
+Read it as the editorial queue for the knowledge base: every entry is a question
+a real visitor asked that the documents could not answer well. Adding the
+missing content is what moves the readiness score (§6) and clears the entry.
+
+### 9.3 Alert recipients
+
+![The banner names the current recipient and links to change it.](figures/fig-alert-banner.png)
+
+| Property | Specification |
+|---|---|
+| Configured at | Leads & Summaries, from any of the three views |
+| Recipient precedence | The configured team address, else the signup email, else the tenant's dashboard users |
+| Covers | New leads, handoffs, and answers under the low-confidence threshold |
+| Validation | Server-side; stored lower-cased |
+
+---
+
+## 10. Tickets and human handoff
 
 ![Tickets: every question the bots handed off instead of guessing.](figures/fig-tickets.png)
 
@@ -458,7 +536,7 @@ afterwards in the same conversation.
 
 ---
 
-## 10. Analytics and cost control
+## 11. Analytics and cost control
 
 ![Usage: questions, answers, tokens, cache rate and estimated cost, per bot.](figures/fig-usage.png)
 
@@ -473,7 +551,7 @@ afterwards in the same conversation.
 | Tokens and cost saved | What the answer cache avoided |
 | Periods | 7, 30 or 90 days, plus all-time |
 
-### 10.1 Answer cache
+### 11.1 Answer cache
 
 | Property | Value |
 |---|---|
@@ -483,7 +561,7 @@ afterwards in the same conversation.
 | Invalidation | Immediately on any document change for that tenant |
 | Accounting | Recorded at zero cost, with the saving attributed |
 
-### 10.2 Spend control
+### 11.2 Spend control
 
 Chat is rate-limited **per tenant** rather than per visitor — 30 questions per 10
 minutes by default — which bounds each company's model spend however much
@@ -491,9 +569,9 @@ traffic its widget receives.
 
 ---
 
-## 11. Security specification
+## 12. Security specification
 
-### 11.1 Tenant isolation
+### 12.1 Tenant isolation
 
 Isolation is structural, not a filter someone has to remember to apply. Every
 per-tenant query reads the tenant **only from the authenticated session**, and
@@ -502,7 +580,7 @@ therefore reads exactly like a row that does not exist.
 
 A dedicated database-level test layer asserts this on every release.
 
-### 11.2 Authentication
+### 12.2 Authentication
 
 | Credential | Lifetime | Reaches |
 |---|---|---|
@@ -515,7 +593,7 @@ Tokens are **typed**: a client token presented on a staff route is rejected, and
 the reverse. Changing a password invalidates every session issued beforehand, so
 a reset signs the account out everywhere.
 
-### 11.3 Abuse controls
+### 12.3 Abuse controls
 
 | Surface | Limit | Keyed by |
 |---|---|---|
@@ -528,14 +606,14 @@ a reset signs the account out everywhere.
 | Verification attempt | 20 per 15 min, 5 per code | IP, code |
 | Password reset request | 5 per 15 min, 3 per hour per address | IP, address |
 
-### 11.4 Request-forgery protection
+### 12.4 Request-forgery protection
 
 Every crawl target — and every redirect hop — must resolve to a public internet
 address. The headless-browser tier for JavaScript-heavy sites routes all traffic
 through a loopback egress proxy enforcing the same check, and is available only
 on authenticated staff routes, never on the public wizard.
 
-### 11.5 Data handling
+### 12.5 Data handling
 
 | Item | Treatment |
 |---|---|
@@ -546,7 +624,7 @@ on authenticated staff routes, never on the public wizard.
 | Email addresses in logs | Masked |
 | Tenant deletion | Cascades to every related record in one operation |
 
-### 11.6 Production safeguards
+### 12.6 Production safeguards
 
 The API refuses to start in production with a placeholder signing secret, with
 no configured dashboard origin, or with any test-only switch left enabled —
@@ -556,9 +634,9 @@ deploy time rather than on a customer's first question.
 
 ---
 
-## 12. Technical specification
+## 13. Technical specification
 
-### 12.1 Stack
+### 13.1 Stack
 
 | Layer | Technology |
 |---|---|
@@ -570,13 +648,13 @@ deploy time rather than on a customer's first question.
 | Ingestion | Cheerio (HTML), pdf.js (PDF), Mammoth (Word), Yauzl (zip) |
 | Packaging | Docker Compose — web, API, database |
 
-### 12.2 Architecture
+### 13.2 Architecture
 
 A single domain-agnostic chat engine runs every bot. It knows nothing about any
 industry: personas, thresholds, scoping and weighting all arrive as data from
 the tenant's own record. **A new vertical is a new tenant row, not new code.**
 
-### 12.3 Model orchestration
+### 13.3 Model orchestration
 
 | Property | Specification |
 |---|---|
@@ -587,16 +665,18 @@ the tenant's own record. **A new vertical is a new tenant row, not new code.**
 | Context | Top 3 excerpts plus the last 6 conversation turns |
 | Degradation | A polite retry message plus a filed ticket — never an error page, never a raw excerpt |
 
-### 12.4 Data model
+### 13.4 Data model
 
 Fifteen entities, all cascading from the tenant: tenant, client users, password
 reset codes, email verifications, API keys, consent records, documents, starter
 questions, chat sessions, chat messages, support tickets, leads, usage logs and
-staff accounts. Business invariants — one account per email, valid bot types,
+staff accounts. A chat session additionally carries its bot, message count, last
+activity, end time and AI summary with status, which is what makes the Sessions
+view and its idle-summary worker possible without scanning every message. Business invariants — one account per email, valid bot types,
 lower-cased addresses — are enforced by database constraints, not only in
 application code.
 
-### 12.5 Why lexical retrieval, not vectors
+### 13.5 Why lexical retrieval, not vectors
 
 A deliberate engineering trade-off: tenant knowledge bases are small and
 curated, lexical scores are explainable to a customer ("it matched these words
@@ -607,12 +687,12 @@ covers the rest.
 
 ---
 
-## 13. API specification
+## 14. API specification
 
 Base URL `https://ai.kgt.solutions`. All bodies are JSON; errors are
 `{ "error": "message" }` with an appropriate status code.
 
-### 13.1 Chat endpoint
+### 14.1 Chat endpoint
 
 ```
 POST /api/v1/tenant-chat/{slug}/chat
@@ -642,7 +722,12 @@ but never returned to the visitor.
 A model outage is **not** an error status: the caller receives a 200 with a
 polite retry message, and the question is filed as a ticket.
 
-### 13.2 Workspace endpoints
+**Ending a conversation.** `POST /api/v1/tenant-chat/{slug}/session/end` with
+`{ sessionId }` tells the platform the page has closed, so the conversation is
+summarised immediately instead of after the idle delay. It answers `204` for any
+well-formed id, so it cannot be used to probe which sessions exist.
+
+### 14.2 Workspace endpoints
 
 Authenticated with a client session at `/api/v1/client/workspace`, and available
 to staff for any tenant at `/api/v1/tenants/{tenantId}`.
@@ -656,10 +741,13 @@ to staff for any tenant at `/api/v1/tenants/{tenantId}`.
 | Test chat | send a question to either bot |
 | Tickets | list |
 | Leads | list with filters · update status |
+| Sessions | list with filters and paging · read one with its transcript · re-summarise on demand |
+| Improvements | list conversations holding weak answers, with the question and reply behind each |
+| Notifications | read and set the alert recipient |
 | Usage | totals · daily series |
 | Settings | bot preference |
 
-### 13.3 Public endpoints
+### 14.3 Public endpoints
 
 Unauthenticated and rate-limited: send and verify a signup code, request and
 complete a password reset, scan a website, parse an uploaded file, run a
@@ -667,13 +755,14 @@ pre-flight audit, and complete registration.
 
 ---
 
-## 14. Non-functional specification
+## 15. Non-functional specification
 
 | Attribute | Specification |
 |---|---|
 | Answer latency | Typically 1–4 s for a model answer; cached answers are immediate |
 | Website scan | Bounded at 30 s; returns whatever it has gathered |
 | Readiness audit | 5–20 s, one model call |
+| Conversation summary | Written 2 min after the last message; a 60 s sweep catches anything missed |
 | Chat throughput | 30 questions per 10 minutes per tenant (configurable) |
 | Query length | 1 000 characters |
 | Conversation memory | Last 6 turns |
@@ -682,11 +771,11 @@ pre-flight audit, and complete registration.
 | Recovery | All configuration validated at startup with actionable errors |
 | Upgrades | Database migrations applied automatically on deployment |
 | Backups | Standard PostgreSQL dump and restore |
-| Scaling | Single API instance by design — see §16 |
+| Scaling | Single API instance by design — see §17 |
 
 ---
 
-## 15. Roles and permissions
+## 16. Roles and permissions
 
 | Capability | Website visitor | Client company | KGT staff |
 |---|---|---|---|
@@ -704,7 +793,7 @@ embedded widget, without deleting anything.
 
 ---
 
-## 16. Constraints and limitations
+## 17. Constraints and limitations
 
 Stated plainly, because they are design decisions rather than defects.
 

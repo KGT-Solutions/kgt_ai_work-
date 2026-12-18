@@ -1,5 +1,5 @@
 const path = require('path');
-const puppeteer = require('/Users/sanyamgaba/Desktop/chatbot_integration/kgt_ai_work-/apps/api/node_modules/puppeteer-core');
+const puppeteer = require(path.join(__dirname, '..', '..', '..', 'apps', 'api', 'node_modules', 'puppeteer-core'));
 
 const DIR = __dirname;
 const PREFIX = process.argv[2] || 'process-flow';
