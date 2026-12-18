@@ -12,6 +12,10 @@ export const QK = {
   tickets: ['orb-tickets'],
   apiKeys: ['orb-keys'],
   readiness: ['orb-readiness'],
+  catalog: ['orb-catalog'],
+  products: ['orb-products'],
+  crawlSource: ['orb-crawl-source'],
+  crawlRuns: ['orb-crawl-runs'],
   usageDaily: (days) => ['orb-usage-daily', days],
   traffic: (days, bot) => ['orb-traffic', days, bot || 'all']
 };
@@ -72,4 +76,30 @@ export function useReadiness() {
     queryFn: () => ws.getReadiness(),
     refetchInterval: (query) => (query.state.data?.running ? 5000 : false)
   });
+}
+
+// Product catalog summary ({ hasCatalog, productCount }) — the Knowledge
+// Catalog section. Invalidated after any CSV/XLSX upload or item CRUD.
+export function useCatalog() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.catalog, queryFn: () => ws.getCatalog() });
+}
+
+// The editable catalog rows (listProducts → r.products). Shares QK.products so
+// a CSV import and a manual add/edit/delete refresh the same table.
+export function useProducts() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.products, queryFn: () => ws.listProducts(), select: (r) => r.products || [] });
+}
+
+// Saved sitemap-sync source ({ url, weeklyEnabled, lastRunAt, lastStatus }).
+export function useCrawlSource() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.crawlSource, queryFn: () => ws.getCrawlSource() });
+}
+
+// Website-sync change-report history (listCrawlRuns → r.runs).
+export function useCrawlRuns() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.crawlRuns, queryFn: () => ws.listCrawlRuns(), select: (r) => r.runs || [] });
 }

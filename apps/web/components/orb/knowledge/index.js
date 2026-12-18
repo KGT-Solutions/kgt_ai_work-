@@ -6,3 +6,6 @@ export { default as KnowledgeRowMenu } from './KnowledgeRowMenu';
 export { default as ScanWebsiteDrawer } from './ScanWebsiteDrawer';
 export { default as UploadFilesDrawer } from './UploadFilesDrawer';
 export { default as WriteEntryDrawer } from './WriteEntryDrawer';
+export { default as CatalogSection } from './CatalogSection';
+export { default as WebsiteSyncSection } from './WebsiteSyncSection';
+export { default as ImprovementsSection } from './ImprovementsSection';

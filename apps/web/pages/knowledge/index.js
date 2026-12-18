@@ -4,9 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import {
   KnowledgeReadinessCard, AddKnowledgeCard, KnowledgeTable, KnowledgeRowMenu,
-  ScanWebsiteDrawer, UploadFilesDrawer, WriteEntryDrawer
+  ScanWebsiteDrawer, UploadFilesDrawer, WriteEntryDrawer,
+  CatalogSection, WebsiteSyncSection, ImprovementsSection
 } from '../../components/orb/knowledge';
-import { Toast } from '../../components/orb';
+import { Toast, Segmented } from '../../components/orb';
 import { useDocuments, QK } from '../../components/orb/queries';
 import { clientWorkspace } from '../../lib/api';
 import { categoryLabel } from '../../lib/documentCategories';
@@ -64,7 +65,15 @@ const DATA = {
   }
 };
 
+const SECTIONS = [
+  { value: 'documents', label: 'Documents' },
+  { value: 'catalog', label: 'Product catalog' },
+  { value: 'sync', label: 'Website sync' },
+  { value: 'improvements', label: 'Improvements' }
+];
+
 export default function KnowledgePage() {
+  const [section, setSection] = useState('documents'); // top-level tab
   const [drawer, setDrawer] = useState(null); // 'scan' | 'upload' | 'write' | null
   const [menuEntry, setMenuEntry] = useState(null); // row ⋯ menu (mobile)
   const [editEntry, setEditEntry] = useState(null); // entry being edited in the Write drawer
@@ -73,6 +82,11 @@ export default function KnowledgePage() {
   const [search, setSearch] = useState('');
   const [readinessBot, setReadinessBot] = useState('support'); // readiness card bot switcher
   const close = () => { setDrawer(null); setEditEntry(null); };
+
+  // Improvements → "Add to knowledge": jump to the Documents tab and open the
+  // Write drawer (seeded with the missed question) or the Upload drawer.
+  const addTextFromImprovement = (question) => { setSection('documents'); setEditEntry(question ? { title: question } : null); setDrawer('write'); };
+  const addUploadFromImprovement = () => { setSection('documents'); setDrawer('upload'); };
 
   // Real documents for the table.
   const qc = useQueryClient();
@@ -146,35 +160,47 @@ export default function KnowledgePage() {
             <p className="mt-1 orb-body text-orb-secondary">What Orb answers from. Every change is used from the next chat.</p>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
-            <KnowledgeReadinessCard
-              score={botReport?.score ?? 0}
-              marker="Ready 80"
-              status={readinessStatus}
-              checkedAt={readinessCheckedAt}
-              gapsNote={readinessNote}
-              gaps={gapList}
-              bot={readinessBot}
-              onBot={setReadinessBot}
-              bots={botOptions}
-              onFix={() => setDrawer('write')}
-            />
-            <AddKnowledgeCard note={DATA.addNote} onPick={setDrawer} />
-          </div>
+          <Segmented options={SECTIONS} value={section} onChange={setSection} ariaLabel="Knowledge section" className="self-start" />
 
-          <KnowledgeTable
-            subtitle={tableSubtitle}
-            tabs={tabs}
-            activeTab={tab}
-            onTab={setTab}
-            search={search}
-            onSearch={setSearch}
-            entries={visible}
-            loading={isLoading}
-            error={error?.message}
-            footerNote={`Showing ${visible.length} of ${rows.length}`}
-            onMenu={setMenuEntry}
-          />
+          {section === 'documents' && (
+            <>
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-[612fr_480fr] lg:gap-7">
+                <KnowledgeReadinessCard
+                  score={botReport?.score ?? 0}
+                  marker="Ready 80"
+                  status={readinessStatus}
+                  checkedAt={readinessCheckedAt}
+                  gapsNote={readinessNote}
+                  gaps={gapList}
+                  bot={readinessBot}
+                  onBot={setReadinessBot}
+                  bots={botOptions}
+                  onFix={() => setDrawer('write')}
+                />
+                <AddKnowledgeCard note={DATA.addNote} onPick={setDrawer} />
+              </div>
+
+              <KnowledgeTable
+                subtitle={tableSubtitle}
+                tabs={tabs}
+                activeTab={tab}
+                onTab={setTab}
+                search={search}
+                onSearch={setSearch}
+                entries={visible}
+                loading={isLoading}
+                error={error?.message}
+                footerNote={`Showing ${visible.length} of ${rows.length}`}
+                onMenu={setMenuEntry}
+              />
+            </>
+          )}
+
+          {section === 'catalog' && <CatalogSection />}
+          {section === 'sync' && <WebsiteSyncSection />}
+          {section === 'improvements' && (
+            <ImprovementsSection onAddText={addTextFromImprovement} onAddUpload={addUploadFromImprovement} />
+          )}
       </div>
 
       {/* Add-knowledge drawers (full-screen pages on mobile) */}
