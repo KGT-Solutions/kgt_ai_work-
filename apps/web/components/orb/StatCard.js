@@ -5,7 +5,20 @@ import Pill from './Pill';
 // §3.2 Console/Figure for the number; an optional delta Pill below.
 //
 // props: title, value, delta ({ tone, label }), onExpand, expandable
-export default function StatCard({ title, value, delta, onExpand, expandable = true, className = '' }) {
+//        center — stack the title + figure horizontally centred (no header row);
+//                 used by the Overview 2×2 tiles.
+export default function StatCard({ title, value, delta, onExpand, expandable = true, className = '', center = false }) {
+  // Centred variant: drop the header row and centre the title + figure in the
+  // body so both read as one centred stack.
+  if (center) {
+    return (
+      <Card className={className} bodyClassName="flex flex-col items-center justify-center gap-2 text-center">
+        {title && <h3 className="orb-card-title text-orb-ink">{title}</h3>}
+        <p className="orb-figure text-orb-ink">{value}</p>
+        {delta && <Pill tone={delta.tone || 'neutral'}>{delta.label}</Pill>}
+      </Card>
+    );
+  }
   return (
     <Card
       title={title}

@@ -23,7 +23,8 @@ export default function OverviewHeader({
       </div>
       <div className="-mx-5 flex items-center gap-2 overflow-x-auto px-5 pb-1 sm:mx-0 sm:flex-wrap sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0">
         <Select className="shrink-0" ariaLabel="Date range" value={rangeValue} options={rangeOptions} onChange={onRangeChange} />
-        <Select className="shrink-0" ariaLabel="Branch" value={branchValue} options={branchOptions} onChange={onBranchChange} />
+        {/* Branch filter commented out; props kept wired for easy restore. */}
+        {/* <Select className="shrink-0" ariaLabel="Branch" value={branchValue} options={branchOptions} onChange={onBranchChange} /> */}
       </div>
     </div>
   );

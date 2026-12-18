@@ -48,6 +48,38 @@ Companions: `ORB_PAGE_COMPLETION_TRACKER.md` (status) · `../docs/ORB_NON_API_DA
 
 ---
 
+## Overview — layout & card parity — 2026-12-18
+
+Design decisions from reworking the Overview top row and the traffic card.
+
+- ✅ **Top row = three sections in one row** (2026-12-18). The four headline tiles
+  render as a **2×2 block** (`OverviewStats`), then the **Knowledge readiness**
+  card, then the **Setup** card — `lg:grid-cols-3` (equal thirds) on desktop,
+  stacked on mobile. Why: fit the stats and the two cards into one scannable band
+  instead of separate stacked rows. `OverviewStats` keeps its own internal 2×2
+  grid so the page grid stays three columns. [overview/index.js, OverviewStats.js]
+- ✅ **Stat tiles — title + figure horizontally centred** (2026-12-18) via a new
+  opt-in `center` prop on `StatCard` (drops the header row, centres the title and
+  value). Why: the 2×2 tiles read better centred; opt-in so other `StatCard`
+  users (e.g. `/usage`) are untouched. [StatCard.js]
+- ✅ **`TrafficHeatmapCard` brought to parity with the dashboard `TrafficCard`**
+  (2026-12-18). Added the **insights row** (busiest time / busiest day / outside-
+  hours share, with a quietest-time fallback when business hours aren't set), the
+  **"Questions by hour of day"** histogram, and the **All / Support / Sales bot
+  filter** (shown only when the tenant deploys both bots). Why: the data was
+  already fetched by `useTraffic` but unused; close the gap in the Orb palette
+  with a plain CSS grid, no chart library. [overview/TrafficHeatmapCard.js]
+- ✅ **Bot filter threaded through the shared hook** (2026-12-18): `useTraffic(days, bot)`
+  and `QK.traffic(days, bot)` — `bot` is part of the query key so each bot caches
+  separately; `bot = null` means all (backward-compatible). [queries.js]
+- ⚠️ **Index against the raw API order, not the display order** (2026-12-18). The
+  traffic grid is Sunday-first; the heatmap reorders to Monday-first for display,
+  but the insights row and by-hour chart read the **raw** `insights` / `byHour` /
+  `byDay` / `dayKeys` arrays so day indices line up. Reorder for the eye, index
+  against the source. [overview/TrafficHeatmapCard.js]
+
+---
+
 ## Tickets — `pages/tickets/index.js`
 
 - ✅ **Header toggle added: Tickets | Escalation** (2026-12-15).
