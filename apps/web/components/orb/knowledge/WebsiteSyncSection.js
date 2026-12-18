@@ -91,7 +91,7 @@ export default function WebsiteSyncSection() {
           <Field label="Website" helper="We read your sitemap.xml (and robots.txt) to find pages across the whole site, then import each as a document. Same-domain only.">
             <div className="relative">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-orb-tertiary"><IconGlobe size={16} /></span>
-              <Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" className="pl-9" disabled={busy} />
+              <Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" className="pl-9 lg:pl-9" disabled={busy} />
             </div>
           </Field>
 
