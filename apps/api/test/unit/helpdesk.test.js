@@ -75,7 +75,8 @@ describe('helpdeskClient', () => {
   test('freshdeskBase accepts a subdomain or host and refuses anything that could point elsewhere', () => {
     assert.equal(client.freshdeskBase('acme'), 'https://acme.freshdesk.com');
     assert.equal(client.freshdeskBase('https://support.acme.com/'), 'https://support.acme.com');
-    for (const bad of ['', 'acme.com/path?x=1', 'evil.com@internal', 'a b']) {
+    // ...and a private address typed in as the "domain" is refused before any request.
+    for (const bad of ['', 'acme.com/path?x=1', 'evil.com@internal', 'a b', '127.0.0.1', '10.0.0.5', '169.254.169.254', 'http://192.168.1.10/']) {
       assert.throws(() => client.freshdeskBase(bad), (e) => e.statusCode === 400, bad);
     }
   });

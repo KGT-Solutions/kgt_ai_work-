@@ -1,4 +1,6 @@
+const net = require('net');
 const { isZohoConfigured, resolveDomains, refreshAccessToken } = require('../crm/zohoAuth');
+const { publicAgent, isPrivateAddress, privateHostsAllowed } = require('../shared/netGuard');
 
 // Pure helpdesk protocol for the two providers a tenant can connect (Feature 5):
 //
@@ -52,6 +54,12 @@ function freshdeskBase(domain) {
   // A domain with path/query or odd characters is rejected rather than used to
   // build a request to an arbitrary host.
   if (!/^[a-z0-9.-]+$/i.test(host)) throw new HelpdeskError('invalid Freshdesk domain', 400);
+  // The domain is typed in by the company, so it must not point the server at
+  // its own network: a private IP literal is refused here, and a name that
+  // resolves to one is refused when it connects (publicAgent in request()).
+  if (net.isIP(host) && !privateHostsAllowed() && isPrivateAddress(host)) {
+    throw new HelpdeskError('invalid Freshdesk domain', 400);
+  }
   return `https://${host}`;
 }
 
@@ -71,7 +79,9 @@ async function request({ method, url, headers = {}, body = null, fetchImpl = fet
       method,
       headers: { ...headers, ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal
+      signal: controller.signal,
+      // Every helpdesk call re-checks the address it connects to (shared/netGuard.js).
+      dispatcher: publicAgent
     });
     if (res.status === 429 || res.status >= 500) {
       throw new HelpdeskError(`${label} failed (${res.status})`, 502, { retryable: true });

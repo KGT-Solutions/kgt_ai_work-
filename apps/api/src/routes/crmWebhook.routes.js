@@ -5,15 +5,17 @@ const { applyInboundStatus } = require('../services/crm/zohoSync');
 const { applyInboundStatus: applyHubspotStatus } = require('../services/crm/hubspotSync');
 const { tenantIdForPortal } = require('../services/crm/hubspotSettings');
 const { createIpRateLimiter } = require('../utils/ipRateLimit');
+const { zohoWebhookToken, platformSecret, safeEqual } = require('../services/crm/zohoWebhookToken');
 
 // Inbound CRM webhooks: a sales rep changing a lead's status inside Zoho
 // mirrors back into KGT Orb in real time.
 //
-//   POST /api/v1/webhooks/zoho   (public; shared-secret authenticated)
+//   POST /api/v1/webhooks/zoho?tenant=<slug>&token=<token>   (public; token authenticated)
 //
 // Zoho workflow "webhook" notifications are configured to POST here with a
-// secret token (header x-zoho-webhook-token or ?token=) that must match
-// ZOHO_WEBHOOK_SECRET. The payload is deliberately read loosely — Zoho's
+// token (header x-zoho-webhook-token or ?token=): the company's own token,
+// shown to it as `statusWebhookPath` on GET /client/workspace/crm, or KGT's
+// platform ZOHO_WEBHOOK_SECRET. The payload is deliberately read loosely — Zoho's
 // field names depend on how the workflow is set up — so we accept the record
 // id, the new status and (optionally) the email/tenant under several common
 // keys. The handler NEVER throws into Express: an unmatched or malformed
@@ -31,16 +33,9 @@ const isWebhookRateLimited = createIpRateLimiter({
   windowMs: Number(process.env.CRM_WEBHOOK_RATE_LIMIT_WINDOW_MIN || 1) * 60 * 1000
 });
 
-// Constant-time compare so the secret check can't be probed by timing.
-function secretOk(provided) {
-  const expected = String(process.env.ZOHO_WEBHOOK_SECRET || '').trim();
-  if (!expected) return null; // not configured
-  const a = Buffer.from(String(provided || ''));
-  const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
 const pick = (...vals) => vals.find((v) => v !== undefined && v !== null && v !== '');
+
+const findTenantBySlug = (slug) => prisma.tenant.findUnique({ where: { slug: String(slug) } }).catch(() => null);
 
 router.post('/zoho', async (req, res) => {
   // Throttle before touching the secret, so brute-forcing the token is bounded.
@@ -48,26 +43,43 @@ router.post('/zoho', async (req, res) => {
     return res.status(429).json({ error: 'Too many requests' });
   }
 
-  const ok = secretOk(req.get('x-zoho-webhook-token') || req.query.token);
-  if (ok === null) return res.status(503).json({ error: 'CRM webhooks are not configured' });
-  if (!ok) return res.status(401).json({ error: 'Invalid webhook token' });
+  const secret = platformSecret();
+  if (!secret) return res.status(503).json({ error: 'CRM webhooks are not configured' });
 
   const body = req.body || {};
+  const provided = req.get('x-zoho-webhook-token') || req.query.token;
+  const querySlug = pick(req.query.tenant);
+  const bodySlug = pick(body.tenant);
+
+  // Two kinds of token (services/crm/zohoWebhookToken.js):
+  //   • the platform secret (KGT staff): any company, the tenant is an optional hint;
+  //   • a company's own token: valid ONLY with that company named, and the lead
+  //     lookup is then locked to it — so one company's token can never change
+  //     another company's leads, whatever the payload says.
+  let tenantId = null;
+  if (safeEqual(provided, secret)) {
+    const hint = pick(querySlug, bodySlug);
+    if (hint) tenantId = (await findTenantBySlug(hint))?.id || null;
+  } else {
+    const slug = pick(querySlug, bodySlug);
+    // Naming two different companies is refused rather than guessed at.
+    if (!slug || (querySlug && bodySlug && String(querySlug) !== String(bodySlug))) {
+      return res.status(401).json({ error: 'Invalid webhook token' });
+    }
+    const tenant = await findTenantBySlug(slug);
+    if (!tenant || !safeEqual(provided, zohoWebhookToken(tenant.id))) {
+      return res.status(401).json({ error: 'Invalid webhook token' });
+    }
+    tenantId = tenant.id;
+  }
+
   const first = Array.isArray(body.data) ? body.data[0] || {} : {};
   const recordId = pick(body.recordId, body.record_id, body.id, first.id);
   const zohoStatus = pick(body.status, body.Lead_Status, body.leadStatus, first.Lead_Status, first.status);
   const email = pick(body.email, body.Email, first.Email);
-  const tenantSlug = pick(body.tenant, req.query.tenant);
 
   if (!recordId && !email) return res.status(200).json({ ok: true, updated: false, reason: 'no-record-identifier' });
   if (!zohoStatus) return res.status(200).json({ ok: true, updated: false, reason: 'no-status' });
-
-  // Resolve an optional tenant hint to its id, so the lead lookup is scoped.
-  let tenantId = null;
-  if (tenantSlug) {
-    const tenant = await prisma.tenant.findUnique({ where: { slug: String(tenantSlug) } }).catch(() => null);
-    tenantId = tenant?.id || null;
-  }
 
   const result = await applyInboundStatus({ recordId, zohoStatus, tenantId, email });
   return res.status(200).json({ ok: true, ...result });
@@ -91,13 +103,6 @@ const isHubspotWebhookRateLimited = createIpRateLimiter({
   max: Number(process.env.CRM_WEBHOOK_RATE_LIMIT_MAX || 30),
   windowMs: Number(process.env.CRM_WEBHOOK_RATE_LIMIT_WINDOW_MIN || 1) * 60 * 1000
 });
-
-// Timing-safe equality for strings of any length.
-function safeEqual(a, b) {
-  const ba = Buffer.from(String(a || ''));
-  const bb = Buffer.from(String(b || ''));
-  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
-}
 
 /**
  * Verify a HubSpot webhook request. Returns true/false, or null when nothing is

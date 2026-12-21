@@ -25,19 +25,23 @@ const DEV_JWT_SECRET = 'dev-secret-change-me'; // assertProdSafety refuses to bo
 //          routes/hubspotOAuth.routes.js) { tenantId }
 const TOKEN_TTL = { operator: '12h', client: '7d', signup: '2h', crm_oauth: '15m', email_oauth: '15m', sheets_oauth: '15m', hubspot_oauth: '15m' };
 
+// Only HS256 is ever issued, so only HS256 is ever accepted: a token that
+// names another algorithm ('none', or an asymmetric one) is refused outright.
+const ALGORITHM = 'HS256';
+
 function jwtSecret() {
   return process.env.JWT_SECRET || DEV_JWT_SECRET;
 }
 
 function signToken(typ, claims) {
   if (!TOKEN_TTL[typ]) throw new Error(`Unknown token type "${typ}"`);
-  return jwt.sign({ ...claims, typ }, jwtSecret(), { expiresIn: TOKEN_TTL[typ] });
+  return jwt.sign({ ...claims, typ }, jwtSecret(), { algorithm: ALGORITHM, expiresIn: TOKEN_TTL[typ] });
 }
 
 /** @returns the token's claims, or null if it's invalid, expired, or of another type */
 function verifyToken(token, typ) {
   try {
-    const claims = jwt.verify(token, jwtSecret());
+    const claims = jwt.verify(token, jwtSecret(), { algorithms: [ALGORITHM] });
     return claims.typ === typ ? claims : null;
   } catch {
     return null;

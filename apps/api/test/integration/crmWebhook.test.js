@@ -93,6 +93,50 @@ describe('POST /webhooks/zoho', () => {
     assert.equal((await (await post({ id: 'z-1' })).json()).reason, 'no-status');
   });
 
+  test('a company\'s own token works for that company, and only with that company named', async () => {
+    const { zohoWebhookToken } = require('../../src/services/crm/zohoWebhookToken');
+    const own = zohoWebhookToken('t1'); // acme's tenant id in this stand-in
+    assert.notEqual(own, SECRET);
+
+    const ok = await post({ id: 'z-1', status: 'Converted' }, { header: false, qs: `?tenant=acme&token=${own}` });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).updated, true);
+
+    // No company named, a company that does not exist, or a different company's
+    // name in the body than in the address: all refused, nothing changed.
+    updates = [];
+    for (const [body, qs] of [
+      [{ id: 'z-1', status: 'Converted' }, `?token=${own}`],
+      [{ id: 'z-1', status: 'Converted' }, `?tenant=ghost&token=${own}`],
+      [{ id: 'z-1', status: 'Converted', tenant: 'other' }, `?tenant=acme&token=${own}`]
+    ]) {
+      resetStore();
+      const res = await post(body, { header: false, qs });
+      assert.equal(res.status, 401, qs);
+    }
+    assert.equal(updates.length, 0);
+  });
+
+  test('one company\'s token never reaches another company\'s leads', async () => {
+    const { zohoWebhookToken } = require('../../src/services/crm/zohoWebhookToken');
+    // "bravo" exists (t2) and owns lead z-9; acme's token naming bravo is refused.
+    const realFind = prisma.tenant.findUnique;
+    prisma.tenant.findUnique = async ({ where }) => ({ acme: { id: 't1', slug: 'acme' }, bravo: { id: 't2', slug: 'bravo' } }[where.slug] || null);
+    leads.push({ id: 'lead-9', tenantId: 't2', email: 'bo@bravo.com', crmProvider: 'ZOHO', crmRecordId: 'z-9', status: 'NEW', createdAt: new Date(9) });
+    try {
+      const acmeToken = zohoWebhookToken('t1');
+      const cross = await post({ id: 'z-9', status: 'Converted', tenant: 'bravo' }, { token: acmeToken });
+      assert.equal(cross.status, 401);
+      // acme's token naming itself, with bravo's record id: the lookup stays inside acme.
+      const scoped = await post({ id: 'z-9', status: 'Converted', tenant: 'acme' }, { token: acmeToken });
+      assert.equal(scoped.status, 200);
+      assert.equal((await scoped.json()).updated, false);
+      assert.equal(updates.length, 0, 'bravo\'s lead is untouched');
+    } finally {
+      prisma.tenant.findUnique = realFind;
+    }
+  });
+
   test('without ZOHO_WEBHOOK_SECRET configured the endpoint refuses (503)', async () => {
     delete process.env.ZOHO_WEBHOOK_SECRET;
     const res = await post({ id: 'z-1', status: 'Converted' }, { token: null });

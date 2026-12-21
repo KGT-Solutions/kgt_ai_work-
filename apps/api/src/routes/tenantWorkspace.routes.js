@@ -24,6 +24,7 @@ const { redirectUri: emailRedirectUri } = require('./emailOAuth.routes');
 const crmSettings = require('../services/crm/crmSettings');
 const { CrmError } = require('../services/crm/zohoAuth');
 const { redirectUri: crmRedirectUri } = require('./crmOAuth.routes');
+const { zohoWebhookPath } = require('../services/crm/zohoWebhookToken');
 const hubspotSettings = require('../services/crm/hubspotSettings');
 const { redirectUri: hubspotRedirectUri } = require('./hubspotOAuth.routes');
 const branding = require('../services/branding');
@@ -788,7 +789,11 @@ router.put('/email-connection/toggles', async (req, res, next) => {
 // browser opens, and the public callback (routes/crmOAuth.routes.js) finishes
 // the flow and stores the encrypted tokens.
 router.get('/crm', async (req, res) => {
-  res.json(await crmSettings.getCrmStatus(req.tenant.id));
+  // statusWebhookPath: where this company points its Zoho workflow so status
+  // changes flow back, carrying its OWN token (services/crm/zohoWebhookToken.js),
+  // never the platform secret. Relative to the API's public URL; null when
+  // inbound webhooks are not configured.
+  res.json({ ...(await crmSettings.getCrmStatus(req.tenant.id)), statusWebhookPath: zohoWebhookPath(req.tenant) });
 });
 
 router.post('/crm/connect', async (req, res, next) => {
