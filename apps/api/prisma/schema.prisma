@@ -355,6 +355,12 @@ model TenantDocument {
 // written only through $queryRaw/$executeRaw, never the typed client, and is
 // NULL when embeddings are unavailable (no key / API down), in which case the
 // row simply doesn't participate in vector search and lexical retrieval still works.
+//
+// WARNING: migration 20261117090000 also creates the HNSW index
+// "DocumentChunk_embedding_hnsw_idx", which Prisma cannot declare here. If
+// `prisma migrate dev` ever generates `DROP INDEX "DocumentChunk_embedding_hnsw_idx"`,
+// delete that line from the new migration before applying it, or vector search
+// falls back to a full table scan.
 model DocumentChunk {
   id             String                       @id @default(uuid())
   tenant         Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)

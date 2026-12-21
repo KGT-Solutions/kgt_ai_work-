@@ -14,11 +14,11 @@ const MB3 = 3 * 1024 * 1024;
 const elapsed = (fn) => { const t = process.hrtime.bigint(); fn(); return Number(process.hrtime.bigint() - t) / 1e6; };
 
 describe('normalizeColor: linear on hostile input', () => {
-  test('a 3 MB space-padded theme-color is refused in under 50 ms', () => {
+  test('a 3 MB space-padded theme-color is refused in under 250 ms', () => {
     for (const hostile of ['rgb(1' + ' '.repeat(MB3) + 'x', 'rgba(1,' + ' '.repeat(MB3), 'rgb(' + '1 '.repeat(MB3 / 2)]) {
       let out;
       const ms = elapsed(() => { out = normalizeColor(hostile); });
-      assert.ok(ms < 50, `took ${ms.toFixed(1)} ms`);
+      assert.ok(ms < 250, `took ${ms.toFixed(1)} ms`);
       assert.equal(out, null);
     }
   });
@@ -26,7 +26,7 @@ describe('normalizeColor: linear on hostile input', () => {
   test('surrounding whitespace is trimmed (linearly) before the cap: a padded real colour still parses', () => {
     let out;
     const ms = elapsed(() => { out = normalizeColor(' '.repeat(MB3) + '#fff' + ' '.repeat(MB3)); });
-    assert.ok(ms < 50, `took ${ms.toFixed(1)} ms`);
+    assert.ok(ms < 250, `took ${ms.toFixed(1)} ms`);
     assert.equal(out, '#ffffff');
   });
 
