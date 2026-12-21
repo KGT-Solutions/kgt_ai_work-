@@ -34,7 +34,7 @@ Roadmap sequencing is by dependency, not by date — see §14.*
 12. [Shipped but not switched on](#12-shipped-but-not-switched-on)
 13. [The Orb Console — frontend rebuild](#13-the-orb-console--frontend-rebuild)
 14. [Roadmap — how it is sequenced](#14-roadmap--how-it-is-sequenced)
-15. [Roadmap — the eight workstreams](#15-roadmap--the-eight-workstreams)
+15. [Roadmap — the nine workstreams](#15-roadmap--the-nine-workstreams)
 16. [Known limitations](#16-known-limitations)
 
 ---
@@ -303,18 +303,19 @@ in each case today, so none of them blocks a merge.
 
 ## 14. Roadmap — how it is sequenced
 
-Eight workstreams remain: finishing the Orb Console (§13), then seven product
+Nine workstreams remain: finishing the Orb Console (§13), then eight product
 initiatives, taken from the team's feature document of 7 December 2026. They are
 ordered here by **dependency**, not by date: no target quarters are assumed, because
 none have been agreed. Sizes are relative (S / M / L), for sequencing only — they are
 not estimates.
 
 The ordering turns on one observation: **Team Access & Section Permissions underpins
-four of the other six.** Billing needs it so that regular staff can read Usage without
+five of the other seven.** Billing needs it so that regular staff can read Usage without
 reaching recharge controls. WhatsApp notifications need it so that alerts reach
 whoever owns that lead. Lead auto-assignment needs it so that a salesperson sees their
-own queue and nothing else. Voice calling needs it to decide who may hear a call
-recording. Building any of those first means building a half-permission model inside
+own queue and nothing else. Voice calling needs it to decide who may hear a call recording.
+Custom intake forms need it to decide who may edit a form schema or read a field
+marked sensitive. Building any of those first means building a half-permission model inside
 each, then unpicking it.
 
 | Phase | Workstream | Size | Depends on |
@@ -322,8 +323,9 @@ each, then unpicking it.
 | 0 | **Orb Console completion** — data wiring (in flight) | M | — |
 | 1 | Team Access & Section Permissions | M | — |
 | 2 | Prepaid & Postpaid Billing | L | Phase 1 |
+| 2 | Custom Intake Forms | M | Phase 1 (for restricted fields) |
 | 3 | Analytics Dashboard | S | Phase 1 (for visibility rules) |
-| 3 | Lead Scoring & Auto-Assignment | M | Phase 1 |
+| 3 | Lead Scoring & Auto-Assignment | M | Phases 1 and 2 |
 | 4 | WhatsApp Notifications & Action Approvals | M | Phase 1 |
 | 5 | Customer Data Connection | L | — (own track) |
 | 6 | AI Voice Calling | L | Phase 1; Phase 2 for wallet-metered minutes |
@@ -334,6 +336,11 @@ fully-mock pages wire to endpoints that already exist, so that work can proceed 
 Phase 1. The exception is the two dead nav entries — **Team** and **Plan & billing**
 have screens designed and no pages behind them, so their UI lands with §15.1 and §15.2
 rather than before.
+
+Phase 2 also holds two, for a different reason: billing and custom intake forms share
+nothing, but intake forms have to land **before** Phase 3, because Lead Scoring and the
+analytics funnel both read fields that the form defines. Build the scoring on today's
+four fixed fields and it is rewritten as soon as a tenant adds a fifth.
 
 Phase 3 holds two initiatives because they read the same data and land on the same
 screens. Phase 5 is independent of the permission model and can run in parallel with a
@@ -348,7 +355,7 @@ anything new is either built twice or built only in the Orb Console while the le
 pages fall further behind. Settling the cutover (§13.4) before Phase 1 starts is the
 cheaper order.
 
-## 15. Roadmap — the eight workstreams
+## 15. Roadmap — the nine workstreams
 
 ### 15.0 Orb Console completion — Phase 0, size M, in flight
 
@@ -406,20 +413,57 @@ the product and KGT flips switches by hand. Billing replaces that, so the admin
 console's subscription tab needs to become a view of a plan rather than three free
 switches — decide whether manual override survives.
 
-### 15.3 Analytics Dashboard — Phase 3, size S
+### 15.3 Custom Intake Forms — Phase 2, size M
+
+A form builder per company and per bot, so each team collects only the details it
+actually needs. One form does not fit every business: a clinic, an import/export desk
+and a SaaS sales team each need different details before a lead or ticket is useful.
+
+- **Separate forms for Sales and Support**, edited independently — in chat, in the
+  widget, on a handoff and in a post-call wrap-up.
+- **Editable fields and rules:** add, reorder or remove fields; required or optional;
+  text, email, phone, number, dropdown, date or checkbox.
+- **Industry presets** to start from — Patient / Clinic Intake, Import-Export /
+  Shipment Claim, Damage & Warranty RMA, B2B Sales Qualification — then tweak.
+- **Clean mapping** into leads, tickets, Sheets, webhooks and CRM fields, with version
+  tracking so older records stay readable.
+- **Privacy:** fields can be marked restricted or PII, and Phase 1 governs who may edit
+  a schema or read a sensitive submission.
+
+**Touches today:** the widget is already schema-driven, which makes this smaller than
+it sounds. `services/connectForm.js` builds the form as a list of
+`{ name, label, type, required }` and the widget renders whatever that list contains —
+the schema is simply hardcoded in `buildConnectForm` rather than stored per tenant. Two
+forms already exist per bot, with their own titles and labels. A sandbox submission
+already writes nothing, so owners can test a preset without creating records. For
+version history, copy `TenantInstructionVersion`: append-only, with view and restore
+already proven in the Instructions editor.
+
+**What has to change:**
+
+| Piece | Why |
+|---|---|
+| Somewhere to put the answers | `Lead` and `SupportTicket` have fixed columns — name, email, phone, message. A custom field has nowhere to go, so both need a JSON answers column beside the four that stay. |
+| Email can stop being required | The lead dedupe key is `(tenantId, botType, sessionId, email)` and the visitor confirmation needs an address. A preset that drops email breaks both, so either email stays mandatory or the dedupe key changes. |
+| Downstream mapping | CRM contact sync, Sheets rows and webhook payloads all carry the four fixed fields today. Each needs a mapping layer, and the webhook payload becomes a contract that changes per tenant. |
+
+**Why Phase 2:** it needs only the permission model, so it can start with billing. It
+should finish before Phase 3 — see §14.
+
+### 15.4 Analytics Dashboard — Phase 3, size S
 
 Funnel, unanswered rate, busy hours and a weekly digest. Turns chat, lead and ticket
 data into operational metrics, and pairs with Improvements so the team knows which
 knowledge gaps to fix first.
 
-**Touches today:** the cheapest of the seven, because most of the data already exists.
+**Touches today:** the cheapest of the eight, because most of the data already exists.
 `trafficInsights` already computes busy hours as a weekday-by-hour heatmap;
 `conversationStats` and `usageStats` already aggregate volume and cost; Improvements
 already derives the unanswered set. What is genuinely new is the funnel definition
 (visitor → engaged → captured → contacted) and a scheduled digest mailer — and the
 mailer can reuse the existing scheduler pattern from the retention and summary sweeps.
 
-### 15.4 Lead Scoring & Auto-Assignment — Phase 3, size M
+### 15.5 Lead Scoring & Auto-Assignment — Phase 3, size M
 
 Hot / warm / cold scoring, round-robin assignment, and reminders on unanswered tickets.
 Each sales or support member sees and handles only their assigned queue.
@@ -430,7 +474,10 @@ captured — buying intent is detected by `engine/salesIntent.js`, engagement de
 the session, and the connect form already records the visitor's own stated requirement.
 Reminders need a sweep, same pattern as above.
 
-### 15.5 WhatsApp Notifications & Action Approvals — Phase 4, size M
+**Wait for §15.3.** Scoring that reads only the four fixed form fields is rewritten the
+day a tenant adds a fifth.
+
+### 15.6 WhatsApp Notifications & Action Approvals — Phase 4, size M
 
 Notifies owners on WhatsApp when a lead or ticket arrives, and lets them approve or act
 from the message. Speeds up real-world follow-up, and with Phase 1 the notifications
@@ -442,7 +489,7 @@ WhatsApp becomes a third channel beside email and HTTP. The inbound side is new:
 Cloud API webhook, signature verification, message templates and their approval
 lead-time, and an action-token scheme so a reply can safely change a record.
 
-### 15.6 Customer Data Connection — Phase 5, size L
+### 15.7 Customer Data Connection — Phase 5, size L
 
 Lets the bot answer personalised account, order and booking questions for verified
 users instead of stopping at generic FAQs, with strict per-company and per-user
@@ -454,11 +501,11 @@ Shopify and WooCommerce connectors, and the rules the engine must obey once a
 conversation carries another company's customer data. Start from that document rather
 than from scratch; the CSV route is the cheaper first slice of the same design.
 
-**Largest security surface of the seven.** Everything else moves the company's own data
+**Largest security surface of the eight.** Everything else moves the company's own data
 around; this one puts a third party's customers into a conversation, so identity
 verification is the feature, not a detail of it.
 
-### 15.7 AI Voice Calling — Phase 6, size L
+### 15.8 AI Voice Calling — Phase 6, size L
 
 A real-time voice calling channel beside the chat widget. One call flow greets the
 visitor with the company name, moves between the Support and Sales knowledge bases as

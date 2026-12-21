@@ -114,5 +114,7 @@ docs/pdf/build/assets/fonts.css
 docs/pdf/build/*.html
 docs/pdf/build/*-bleed.pdf
 docs/pdf/build/*-body.pdf
+# intermediate render of the fixed-layout brief; the published copy is docs/pdf/
+docs/pdf/build/roadmap-brief.pdf
 docs/pdf/build/__pycache__/
 .DS_Store

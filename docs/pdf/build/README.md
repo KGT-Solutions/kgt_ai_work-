@@ -65,6 +65,11 @@ DOC_FOOTER='KGT ORB &nbsp;&middot;&nbsp; PRODUCT SPECIFICATIONS &amp; ROADMAP' n
 python3 finish.py roadmap ../KGT-Orb-Specifications-Roadmap.pdf "KGT Orb — Product Specifications & Roadmap" \
   "Product documentation: the feature catalogue by plan tier and the dependency-ordered roadmap" \
   "KGT Orb, roadmap, product specifications, support bot, sales bot, ai.kgt.solutions"
+
+# Roadmap Brief — the two-page summary of the above
+python3 build_roadmap_brief.py
+node render_fixed.js roadmap-brief
+python3 finish_roadmap_brief.py
 ```
 
 `finish.py` takes two optional arguments after the title — the PDF's subject and
@@ -74,6 +79,18 @@ should pass its own.
 `brandpdf.py` holds the shared brand layout; each `build_*.py` is just that
 document's source file and cover copy. A new document is a new config, not a
 new stylesheet.
+
+### Fixed-layout documents
+
+The Roadmap Brief does not go through `brandpdf.py`. It is a **fixed** two-page
+layout: each page is a 297mm box with `overflow: hidden`, so content can never
+spill onto a third page. That guarantee cuts both ways — overflow is silently
+clipped rather than reported, so always look at the rendered pages after
+changing the copy. `finish_roadmap_brief.py` fails the build if the result is
+not exactly two pages, but it cannot see text cut off inside a page.
+
+`render_fixed.js <prefix>` renders any such document: it reads `<prefix>.html`
+and writes `<prefix>.pdf` at exact A4 with no margins.
 
 ### `'flow': True`
 
