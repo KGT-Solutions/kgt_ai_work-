@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Badge, Button, Card, CardHeader, Field, Select, Spinner, cx } from '../ui';
+import { Badge, Button, Card, CardHeader, Field, SecretField, Select, Spinner, cx } from '../ui';
 import { useToast } from '../ui/toast';
+import { BASE_URL } from '../../lib/api';
 
 // CRM Integrations: connect a tenant's Zoho CRM so captured leads mirror into
 // it and sales-rep status changes mirror back. The browser never sees OAuth
@@ -197,6 +198,19 @@ export default function CrmIntegrations({ ws }) {
               ? 'This server has Zoho credentials ready — connecting links your workspace in one click. Tokens are stored encrypted and never shown in the dashboard.'
               : "You'll be taken to Zoho to grant access, then returned here. Tokens are stored encrypted and are never shown in the dashboard."}
           </p>
+        )}
+
+        {/* Status updates back from Zoho: this company's OWN webhook address
+            (statusWebhookPath from GET /crm), never the platform secret. It
+            carries a token, so it's masked until revealed. */}
+        {connected && status?.statusWebhookPath && (
+          <div className="mt-6">
+            <Field
+              label="Status webhook (for your Zoho workflow)"
+              hint="In Zoho CRM, add a workflow rule on Leads that calls this URL (POST) when the lead status changes, so status changes flow back here. Keep it private: it works only for your workspace.">
+              <SecretField value={`${BASE_URL}${status.statusWebhookPath}`} label="Zoho status webhook URL" />
+            </Field>
+          </div>
         )}
 
         {/* Recent sync activity */}

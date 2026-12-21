@@ -9,9 +9,9 @@ const { logger } = require('../../lib/logger');
 // Uses pdfjs-dist directly rather than pdf-parse: pdf-parse 1.x bundles a
 // 2017 PDF.js that predates CVE-2024-4367 (arbitrary JS via a crafted font),
 // and pdf-parse 2.x requires Node >= 20.16 plus a native canvas binary.
-// pdfjs-dist 4.2.67 is the first release with that CVE fixed that still
-// runs on Node 18, and isEvalSupported:false below closes the same class of
-// bug defensively. Going direct also exposes per-run font sizes, which is
+// pdfjs-dist 4.10.38 has that CVE fixed and no longer pulls in the native
+// canvas build chain (node-pre-gyp/tar); it needs Node 20, like sharp.
+// isEvalSupported:false below closes the same class of bug defensively. Going direct also exposes per-run font sizes, which is
 // what makes heading detection below work on real manuals — a raw text dump
 // has no way to tell "Directions" the heading from "Directions" the word.
 
