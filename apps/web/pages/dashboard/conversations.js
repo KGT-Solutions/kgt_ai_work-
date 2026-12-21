@@ -12,7 +12,7 @@ import { PageHeader } from '../../components/ui';
 //   ?agent=sales                  the Sales visitor list
 //   ?session=<id>                 one chat (a handoff alert email's link)
 export default function ConversationsPage() {
-  const { ws } = useSession();
+  const { ws, bots } = useSession();
   const router = useRouter();
   const agent = typeof router.query.agent === 'string' ? router.query.agent : null;
   const openId = typeof router.query.session === 'string' ? router.query.session : null;
@@ -31,7 +31,7 @@ export default function ConversationsPage() {
     <>
       <PageHeader title="Conversations"
         description="Every visitor's chat, grouped by the agent they talked to. Open one to see its session ID and ask the AI for a summary when you need it." />
-      <ConversationsPanel ws={ws} agent={agent} openId={openId} onNavigate={onNavigate} />
+      <ConversationsPanel ws={ws} agent={agent} openId={openId} onNavigate={onNavigate} bots={bots} />
     </>
   );
 }

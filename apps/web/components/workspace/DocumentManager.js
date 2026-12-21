@@ -30,7 +30,10 @@ const SOURCE_FILTERS = [
 ];
 const sourceKey = (d) => originOf(d) || 'unknown';
 
-export default function DocumentManager({ ws, audience, initialMode = null, prefillQuestion = '', focusDocId = null }) {
+// bots: the deployed bots. With one bot it answers from every document, so the
+// per-document "Used by" choice (the Sales / Support split) is hidden; the
+// stored value is kept for when both are deployed again.
+export default function DocumentManager({ ws, audience, initialMode = null, prefillQuestion = '', focusDocId = null, bots = ['support', 'sales'] }) {
   const toast = useToast();
   const [docs, setDocs] = useState(null);
   const [filter, setFilter] = useState('ALL');
@@ -145,7 +148,7 @@ export default function DocumentManager({ ws, audience, initialMode = null, pref
             </EmptyState>
           ) : (
             <ul className="divide-y divide-white/[0.05] overflow-hidden rounded-xl border border-white/[0.06]">
-              {visible.map((d) => <DocumentRow key={d.id} ws={ws} doc={d} onChanged={load} focused={d.id === focusDocId} />)}
+              {visible.map((d) => <DocumentRow key={d.id} ws={ws} doc={d} onChanged={load} focused={d.id === focusDocId} split={bots.length > 1} />)}
             </ul>
           )}
         </div>
@@ -371,7 +374,7 @@ function SourceDetails({ doc, origin }) {
 }
 
 // ── One document: view, edit, delete
-function DocumentRow({ ws, doc, onChanged, focused = false }) {
+function DocumentRow({ ws, doc, onChanged, focused = false, split = true }) {
   const toast = useToast();
   const [open, setOpen] = useState(focused);
   const [editing, setEditing] = useState(false);
@@ -428,7 +431,7 @@ function DocumentRow({ ws, doc, onChanged, focused = false }) {
             <span className="truncate text-sm font-medium text-fg">{doc.title}</span>
             <Badge tone={tone}>{categoryLabel(doc.category)}</Badge>
             <OriginChip origin={origin} />
-            {doc.botScope && doc.botScope !== DEFAULT_BOT_SCOPE && <Badge tone={doc.botScope === 'SALES' ? 'green' : doc.botScope === 'SUPPORT' ? 'blue' : 'neutral'}>{botScopeLabel(doc.botScope)} bot{doc.botScope === 'BOTH' ? 's' : ''}</Badge>}
+            {split && doc.botScope && doc.botScope !== DEFAULT_BOT_SCOPE && <Badge tone={doc.botScope === 'SALES' ? 'green' : doc.botScope === 'SUPPORT' ? 'blue' : 'neutral'}>{botScopeLabel(doc.botScope)} bot{doc.botScope === 'BOTH' ? 's' : ''}</Badge>}
           </div>
           {/* The source in one line: the page, the file, or who wrote it — and when. */}
           <p className="mt-0.5 truncate text-[11.5px] text-fg-3">
@@ -456,15 +459,17 @@ function DocumentRow({ ws, doc, onChanged, focused = false }) {
         <div className="border-t border-white/[0.05] px-4 py-4">
           {editing ? (
             <div className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-[1fr_200px_170px_170px]">
+              <div className={cx('grid gap-3', split ? 'sm:grid-cols-[1fr_200px_170px_170px]' : 'sm:grid-cols-[1fr_200px_170px]')}>
                 <Input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label="Title" />
                 <Select value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} aria-label="Section">
                   {DOC_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                 </Select>
-                <Select value={draft.botScope} onChange={(e) => setDraft({ ...draft, botScope: e.target.value })} aria-label="Used by"
-                  title={BOT_SCOPES.find((s) => s.id === draft.botScope)?.hint}>
-                  {BOT_SCOPES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </Select>
+                {split && (
+                  <Select value={draft.botScope} onChange={(e) => setDraft({ ...draft, botScope: e.target.value })} aria-label="Used by"
+                    title={BOT_SCOPES.find((s) => s.id === draft.botScope)?.hint}>
+                    {BOT_SCOPES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  </Select>
+                )}
                 {/* Where it came from — mainly to label documents added before source tracking. */}
                 <Select value={draft.origin} onChange={(e) => setDraft({ ...draft, origin: e.target.value })} aria-label="Source">
                   {!origin && <option value="">Source: not labelled</option>}

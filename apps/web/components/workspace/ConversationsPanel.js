@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Button, Card, CardHeader, EmptyState, Input, Segmented, Skeleton, Spinner } from '../ui';
+import { Badge, Button, Card, CardHeader, EmptyState, Input, Segmented, Skeleton, Spinner, cx } from '../ui';
 import { useToast } from '../ui/toast';
 import { IconArrowLeft, IconChat, IconDocs, IconSearch } from '../ui/icons';
 import { BOTS, Transcript } from './ConversationParts';
@@ -26,7 +26,7 @@ const AGENTS = [
   { botType: 'sales', title: 'Sales agent', blurb: 'Visitors who talked to your Sales bot.' },
   { botType: 'support', title: 'Support agent', blurb: 'Visitors who talked to your Support bot.' }
 ];
-const agentFor = (botType) => AGENTS.find((a) => a.botType === botType) || null;
+const agentFor = (botType, bots = ['support', 'sales']) => AGENTS.find((a) => a.botType === botType && bots.includes(a.botType)) || null;
 const STATUS_FILTERS = [{ value: 'all', label: 'All' }, { value: 'active', label: 'Active' }, { value: 'paused', label: 'Paused' }];
 const ESCALATED_FILTERS = [{ value: 'all', label: 'All' }, { value: 'yes', label: 'Escalated' }, { value: 'no', label: 'Not escalated' }];
 const when = (s) => new Date(s.lastMessageAt || s.startedAt).toLocaleString();
@@ -200,10 +200,11 @@ function AgentSection({ ws, agent, onOpen, onBack }) {
 }
 
 // The agent picker: one clickable card per agent with its chat count.
-function AgentPicker({ counts, onPick }) {
+function AgentPicker({ counts, onPick, bots }) {
+  const agents = AGENTS.filter((a) => bots.includes(a.botType));
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
-      {AGENTS.map((agent) => {
+    <div className={cx('grid gap-4', agents.length > 1 && 'sm:grid-cols-2')}>
+      {agents.map((agent) => {
         const bot = BOTS[agent.botType];
         const n = counts?.[agent.botType];
         return (
@@ -232,10 +233,13 @@ function AgentPicker({ counts, onPick }) {
   );
 }
 
-export default function ConversationsPanel({ ws, agent = null, openId = null, onNavigate }) {
+// bots: the deployed bots (the client dashboard passes them); omitted — the
+// staff console — means both. A bot that isn't deployed keeps its past
+// conversations, just out of sight until it's added back.
+export default function ConversationsPanel({ ws, agent = null, openId = null, onNavigate, bots = ['support', 'sales'] }) {
   const toast = useToast();
   const [counts, setCounts] = useState(null);
-  const active = agentFor(agent);
+  const active = agentFor(agent, bots);
 
   useEffect(() => {
     ws.sessionCounts().then(setCounts).catch((e) => toast.error(e.message));
@@ -251,7 +255,7 @@ export default function ConversationsPanel({ ws, agent = null, openId = null, on
   }
   return (
     <div className="space-y-6">
-      <AgentPicker counts={counts} onPick={(botType) => onNavigate({ agent: botType, session: null })} />
+      <AgentPicker counts={counts} bots={bots} onPick={(botType) => onNavigate({ agent: botType, session: null })} />
       <RetentionSettings ws={ws} />
     </div>
   );

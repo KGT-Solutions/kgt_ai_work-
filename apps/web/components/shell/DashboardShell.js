@@ -1,8 +1,9 @@
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, clientWorkspace, setToken } from '../../lib/api';
+import { botsFor } from '../../lib/botPreferences';
 import { Logo, Skeleton, cx } from '../ui';
 import { useToast } from '../ui/toast';
 import {
@@ -29,8 +30,9 @@ const AUDIENCES = {
       { href: '/dashboard/branding', label: 'Bot branding & theme', icon: IconSpark },
       { href: '/dashboard/keys', label: 'API keys', icon: IconKey },
       { href: '/dashboard/guardrails', label: 'Guardrails', icon: IconLock },
-      { href: '/dashboard/tickets', label: 'Tickets', icon: IconTicket },
-      { href: '/dashboard/leads', label: 'Leads & Summaries', icon: IconInbox },
+      // bot: shown only when the company deploys that bot (Tenant.botPreference).
+      { href: '/dashboard/tickets', label: 'Tickets', icon: IconTicket, bot: 'support' },
+      { href: '/dashboard/leads', label: 'Leads & Summaries', icon: IconInbox, bot: 'sales' },
       { href: '/dashboard/conversations', label: 'Conversations', icon: IconChat },
       { href: '/dashboard/usage', label: 'Usage', icon: IconChart },
       { href: '/dashboard/smtp', label: 'Email settings', icon: IconMail },
@@ -51,7 +53,10 @@ const AUDIENCES = {
 };
 
 // What pages inside the shell read: the session and (for clients) the
-// workspace API bound to their own tenant.
+// workspace API bound to their own tenant, plus bots — the bots the company
+// deploys (Tenant.botPreference) — and setBotPreference, which Overview calls
+// after switching so the menu and every page follow at once. A page or section
+// for a bot that isn't deployed is hidden, not disabled; nothing is deleted.
 const SessionContext = createContext(null);
 export const useSession = () => useContext(SessionContext);
 
@@ -96,7 +101,13 @@ export default function DashboardShell({ audience, children }) {
   useEffect(() => { setDrawerOpen(false); }, [router.asPath]);
 
   const ws = useMemo(() => (audience === 'client' ? clientWorkspace() : null), [audience]);
-  const value = useMemo(() => (session ? { ...session, audience, ws } : null), [session, audience, ws]);
+  const preference = session?.tenant?.botPreference;
+  const bots = useMemo(() => botsFor(preference), [preference]);
+  const setBotPreference = useCallback((next) => {
+    setSession((s) => (s?.tenant ? { ...s, tenant: { ...s.tenant, botPreference: next } } : s));
+  }, []);
+  const value = useMemo(() => (session ? { ...session, audience, ws, bots, setBotPreference } : null), [session, audience, ws, bots, setBotPreference]);
+  const navItems = config.nav.filter((item) => !item.bot || bots.includes(item.bot));
 
   const logout = () => {
     setToken(config.tokenKind, null);
@@ -106,9 +117,17 @@ export default function DashboardShell({ audience, children }) {
   const path = router.asPath.split('?')[0];
   const isActive = (item) => (item.match ? item.match(path) : path === item.href);
 
+  // A bookmark or old link to a page for a bot the company doesn't deploy
+  // (Tickets without Support, Leads without Sales) lands on Overview, which
+  // explains why and offers to add that bot.
+  const hiddenPage = session && config.nav.find((item) => item.bot && !bots.includes(item.bot) && isActive(item));
+  useEffect(() => {
+    if (hiddenPage) router.replace({ pathname: config.nav[0].href, query: { hidden: hiddenPage.bot } });
+  }, [hiddenPage?.href]);
+
   const nav = (
     <nav className="flex flex-1 flex-col gap-0.5 px-2" aria-label={config.label}>
-      {config.nav.map((item) => {
+      {navItems.map((item) => {
         const active = !item.external && isActive(item);
         const Icon = item.icon;
         return (
@@ -184,7 +203,7 @@ export default function DashboardShell({ audience, children }) {
 
       <main className={cx('transition-[padding] duration-200', collapsed ? 'lg:pl-[68px]' : 'lg:pl-60')}>
         <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
-          {value ? (
+          {value && !hiddenPage ? (
             <SessionContext.Provider value={value}>
               <div key={path} className="animate-fade-up">{children}</div>
             </SessionContext.Provider>

@@ -26,6 +26,7 @@ const { escalationContextFor } = require('./escalation');
 const { featureAccess } = require('./featureAccess');
 const { getGuardrails } = require('./guardrails');
 const { catalogSource } = require('./shared/docSource');
+const { isBotDeployed, defaultBotFor, noteUndeployedBot, UNAVAILABLE_MESSAGE } = require('./botAccess');
 
 // One chat turn for one tenant. Shared by every way a tenant's bots are
 // reached — the embed widget (API key), the client dashboard (client JWT)
@@ -66,14 +67,17 @@ const BOT_TYPES = Object.keys(BOT_PROFILE_FACTORIES);
 
 /**
  * Which bot a request is for. Accepts botType, or bot (the widget's
- * data-bot attribute name), case-insensitively; omitted means support.
+ * data-bot attribute name), case-insensitively; omitted means the company's
+ * only deployed bot, or support when it runs both (services/botAccess.js).
  * An unrecognised value is an error rather than a silent fallback, so a
  * pricing page with a typo in its snippet doesn't quietly get the support persona.
+ * @param {object} body
+ * @param {object} [tenant] its botPreference picks the default bot
  * @returns {{ ok: true, value: string } | { ok: false, error: string }}
  */
-function parseBotType(body) {
+function parseBotType(body, tenant = null) {
   const raw = body?.botType ?? body?.bot;
-  if (raw === undefined || raw === null || raw === '') return { ok: true, value: 'support' };
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: defaultBotFor(tenant) };
   const value = String(raw).trim().toLowerCase();
   return BOT_TYPES.includes(value)
     ? { ok: true, value }
@@ -81,10 +85,23 @@ function parseBotType(body) {
 }
 
 class ChatRequestError extends Error {
-  constructor(message, statusCode) {
+  /** @param {object} [extra] fields added to the JSON error body (e.g. { botUnavailable: true }) */
+  constructor(message, statusCode, extra = null) {
     super(message);
     this.statusCode = statusCode;
+    this.extra = extra;
   }
+}
+
+/**
+ * A live visitor may only reach a bot the company deploys (services/botAccess.js).
+ * The dashboard sandbox is exempt — it writes nothing and only offers deployed bots.
+ * @throws {ChatRequestError} 403 { botUnavailable: true }
+ */
+function assertBotDeployed({ tenant, botType, sandbox, route }) {
+  if (sandbox || isBotDeployed(tenant, botType)) return;
+  noteUndeployedBot(tenant, botType, route);
+  throw new ChatRequestError(UNAVAILABLE_MESSAGE, 403, { botUnavailable: true });
 }
 
 /**
@@ -117,9 +134,10 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
 
   // Same tenant, same knowledge base, different persona/gating per bot —
   // see domains/tenantProfile.js. Defaults to support.
-  const bot = parseBotType(body);
+  const bot = parseBotType(body, tenant);
   if (!bot.ok) throw new ChatRequestError(bot.error, 400);
   const botType = bot.value;
+  assertBotDeployed({ tenant, botType, sandbox, route: body?.source === 'voice' ? 'voice-chat' : 'chat' });
 
   // How the turn was sent — 'voice' for a Speech-to-Speech turn
   // (services/voiceChat.js), 'text' otherwise. Written onto both persisted rows
@@ -627,12 +645,13 @@ async function handleChat(req, res, next) {
     }
     res.json(await runTenantChat({ tenant, body: req.body, sandbox, guardrails }));
   } catch (err) {
-    if (err instanceof ChatRequestError) return res.status(err.statusCode).json({ error: err.message });
+    if (err instanceof ChatRequestError) return res.status(err.statusCode).json({ error: err.message, ...(err.extra || {}) });
     next(err);
   }
 }
 
 module.exports = {
+  assertBotDeployed,
   runTenantChat,
   handleChat,
   parseBotType,

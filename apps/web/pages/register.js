@@ -70,12 +70,11 @@ export default function Register() {
   const normalizedEmail = account.email.trim().toLowerCase();
   const emailVerified = !!verification && verification.email === normalizedEmail;
 
-  // Which bots to deploy: 'support' | 'sales' | 'both'. botPrefTouched is set once
-  // the visitor actively picks a bot card; until then a pure website crawl defaults
-  // to the Sales Bot (see effectiveBotPreference below), since a product catalog
-  // trains Sales well but starves Support.
+  // Which bots to deploy: 'support' | 'sales' | 'both'. Exactly the card shown
+  // selected on the bot step, which every signup passes before the knowledge
+  // step, so it is never guessed from the content (pressing Continue on the
+  // pre-selected card is a choice too).
   const [botPreference, setBotPreference] = useState(DEFAULT_BOT_PREFERENCE);
-  const [botPrefTouched, setBotPrefTouched] = useState(false);
 
   // One list for everything: crawled pages (url set), file sections (sourceFile) and written entries.
   const [pages, setPages] = useState([]);
@@ -93,12 +92,7 @@ export default function Register() {
 
   const trainable = pages.filter(isTrainable);
   const hasCrawled = trainable.some((p) => p.url);
-  // Pure crawl: everything to train on came from the website scan, nothing uploaded
-  // or hand-written. Until the visitor picks a bot themselves, such a signup defaults
-  // to the Sales Bot so onboarding reflects the catalog instead of a starved Support
-  // score. The backend mirrors this (inferBotPreference in publicRegister.routes.js).
-  const crawlOnly = trainable.length > 0 && trainable.every((p) => p.url);
-  const effectiveBotPreference = botPrefTouched ? botPreference : (crawlOnly ? 'sales' : DEFAULT_BOT_PREFERENCE);
+  const effectiveBotPreference = botPreference;
 
   // The training check of exactly what will be trained on, for the chosen
   // bots. auditKey fingerprints pages + bots; the Training step re-runs the
@@ -267,7 +261,7 @@ export default function Register() {
             <StepCompany account={account} setAccount={setAccount} onBack={() => goTo(STEP.ACCOUNT)} onNext={() => goTo(STEP.BOTS)} />
           )}
           {step === STEP.BOTS && (
-            <BotSelectionStep value={effectiveBotPreference} onChange={(v) => { setBotPreference(v); setBotPrefTouched(true); }}
+            <BotSelectionStep value={effectiveBotPreference} onChange={setBotPreference}
               onBack={() => goTo(STEP.COMPANY)} onNext={() => goTo(STEP.KNOWLEDGE)} />
           )}
           {step === STEP.KNOWLEDGE && (

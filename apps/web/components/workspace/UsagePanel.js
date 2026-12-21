@@ -9,7 +9,9 @@ import { IconBolt, IconShield } from '../ui/icons';
 // Support and Sales are shown side by side everywhere (KGT blue / green, the
 // same colors as the Test bots panes). Charts never share two y-axes:
 // answers and tokens are separate charts.
-export default function UsagePanel({ ws }) {
+// bots: the deployed bots (the client dashboard passes them); omitted — the
+// staff console — means both. Totals always count everything.
+export default function UsagePanel({ ws, bots = ['support', 'sales'] }) {
   const toast = useToast();
   const [days, setDays] = useState(30);
   const [daily, setDaily] = useState(null);
@@ -22,6 +24,10 @@ export default function UsagePanel({ ws }) {
   useEffect(() => { ws.getUsage().then(setTotals).catch((e) => toast.error(e.message)); }, [ws]);
 
   const sum = (k) => (daily || []).reduce((a, d) => a + d[k], 0);
+  const both = bots.length > 1;
+  const split = (key) => (both ? ` · ${fmt(sum(`support${key}`))} support · ${fmt(sum(`sales${key}`))} sales` : '');
+  const series = (key) => BOT_ROWS.filter((r) => bots.includes(r.key))
+    .map((r) => ({ key: `${r.key}${key}`, label: r.name, color: r.key === 'support' ? SERIES.blue : SERIES.green }));
   const periodAnswers = daily && sum('aiAnswers') + sum('cacheHits');
 
   return (
@@ -34,32 +40,32 @@ export default function UsagePanel({ ws }) {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Questions" value={daily && sum('questions')}
-          sub={daily && `${fmt(sum('conversations'))} conversations · ${fmt(sum('supportConversations'))} support · ${fmt(sum('salesConversations'))} sales`} />
-        <Stat label="AI answers" value={daily && sum('aiAnswers')} sub={daily && `${fmt(sum('supportAnswers'))} support · ${fmt(sum('salesAnswers'))} sales`} />
+          sub={daily && `${fmt(sum('conversations'))} conversations${split('Conversations')}`} />
+        <Stat label="AI answers" value={daily && sum('aiAnswers')} sub={daily && (both ? `${fmt(sum('supportAnswers'))} support · ${fmt(sum('salesAnswers'))} sales` : 'Answers that needed a model call')} />
         <Stat label="Served from cache" value={daily && (periodAnswers ? pct(sum('cacheHits') / periodAnswers) : '—')}
           sub={daily && `${fmt(sum('cacheHits'))} instant answers, no model call`} />
         {/* costUsd covers both bots and platform work (starter FAQs), like the table's Total row. */}
-        <Stat label="Est. model cost" value={daily && usd(sum('costUsd'))} sub={daily && `${fmt(sum('tickets'))} tickets filed`} />
+        <Stat label="Est. model cost" value={daily && usd(sum('costUsd'))} sub={daily && (bots.includes('support') ? `${fmt(sum('tickets'))} tickets filed` : 'Estimate from list prices')} />
       </div>
 
-      <BotBreakdown usage={totals} />
+      <BotBreakdown usage={totals} bots={bots} />
 
       <Card>
-        <CardHeader title="AI answers by bot" description={`Answers that needed a model call, per day, last ${days} days (UTC). Cached answers aren't included.`} />
+        <CardHeader title={both ? 'AI answers by bot' : 'AI answers'} description={`Answers that needed a model call, per day, last ${days} days (UTC). Cached answers aren't included.`} />
         <div className="p-5">
           {daily ? (
             <TimeSeriesChart title="AI answers per day by bot" data={daily}
-              series={[{ key: 'supportAnswers', label: 'Support Bot', color: SERIES.blue }, { key: 'salesAnswers', label: 'Sales Bot', color: SERIES.green }]} />
+              series={series('Answers')} />
           ) : <Skeleton className="h-[240px]" />}
         </div>
       </Card>
 
       <Card>
-        <CardHeader title="Tokens by bot" description="Prompt + reply tokens sent to the language model per day." />
+        <CardHeader title={both ? 'Tokens by bot' : 'Tokens'} description="Prompt + reply tokens sent to the language model per day." />
         <div className="p-5">
           {daily ? (
             <TimeSeriesChart title="Tokens per day by bot" data={daily} height={180}
-              series={[{ key: 'supportTokens', label: 'Support Bot', color: SERIES.blue }, { key: 'salesTokens', label: 'Sales Bot', color: SERIES.green }]} />
+              series={series('Tokens')} />
           ) : <Skeleton className="h-[200px]" />}
         </div>
       </Card>
@@ -73,10 +79,15 @@ const BOT_ROWS = [
 ];
 
 // All-time per-bot ledger plus what the answer cache saved.
-function BotBreakdown({ usage }) {
+function BotBreakdown({ usage, bots }) {
   if (!usage) return <Skeleton className="h-48" />;
   const other = usage.byBot.other;
-  const rows = [...BOT_ROWS, ...(other.aiAnswers || other.questions || other.conversations ? [{ key: 'other', name: 'Other', note: 'Suggested-question generation, and conversations/usage from before per-bot tracking' }] : [])];
+  const botRows = BOT_ROWS.filter((r) => bots.includes(r.key));
+  // The Total row counts everything; a bot that's no longer deployed still
+  // shows when it has history, so the rows add up to the total.
+  const hidden = BOT_ROWS.filter((r) => !bots.includes(r.key) && (usage.byBot[r.key].questions || usage.byBot[r.key].aiAnswers))
+    .map((r) => ({ ...r, note: 'Not deployed now — usage from before the switch' }));
+  const rows = [...botRows, ...hidden, ...(other.aiAnswers || other.questions || other.conversations ? [{ key: 'other', name: 'Other', note: 'Suggested-question generation, and conversations/usage from before per-bot tracking' }] : [])];
 
   return (
     <div className="grid gap-4 xl:grid-cols-3">
@@ -144,7 +155,7 @@ function BotBreakdown({ usage }) {
             <p className="text-xs text-fg-3">of AI answers served instantly from cache</p>
           </div>
           <dl className="grid grid-cols-2 gap-3 text-sm">
-            {BOT_ROWS.map((r) => (
+            {botRows.map((r) => (
               <div key={r.key}>
                 <dt className="text-xs text-fg-3">{r.name}</dt>
                 <dd className="tabular-nums text-fg-2">{pct(usage.byBot[r.key].cacheHitRate)} · {fmt(usage.byBot[r.key].cacheHits)} hits</dd>

@@ -15,7 +15,7 @@ const PROVIDERS = [
 
 // The per-email-type toggles, in display order.
 const TOGGLES = [
-  { key: 'leadAlerts', label: 'New lead alerts', desc: 'Email your team when a visitor leaves their email address.' },
+  { key: 'leadAlerts', label: 'New lead alerts', desc: 'Email your team when a visitor leaves their email address.', bot: 'sales' },
   { key: 'attentionAlerts', label: 'Needs-attention alerts', desc: 'Email your team when the bot hands a visitor off to a person.' },
   { key: 'visitorConfirmation', label: 'Visitor confirmation', desc: 'Email the visitor a confirmation after they share their email.' }
 ];
@@ -25,7 +25,8 @@ function formatWhen(value) {
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 }
 
-export default function EmailConnections({ ws }) {
+// bots: the deployed bots; a toggle for one bot's emails shows only when it's deployed.
+export default function EmailConnections({ ws, bots = ['support', 'sales'] }) {
   const toast = useToast();
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -154,7 +155,7 @@ export default function EmailConnections({ ws }) {
         <CardHeader title="Which emails to send"
           description="Turn individual email types on or off. Account-security emails (password resets, sign-in codes) are always sent and aren’t listed here." />
         <div className="divide-y divide-white/[0.06] p-5 pt-1">
-          {TOGGLES.map((t) => (
+          {TOGGLES.filter((t) => !t.bot || bots.includes(t.bot)).map((t) => (
             <div key={t.key} className="flex items-start justify-between gap-4 py-3">
               <div className="min-w-0">
                 <p className="text-[13.5px] font-medium text-fg">{t.label}</p>

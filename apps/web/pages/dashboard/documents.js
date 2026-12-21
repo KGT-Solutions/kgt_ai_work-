@@ -27,7 +27,7 @@ const TAB_IDS = TABS.map((t) => t.value);
 //   ?tab=documents&doc=<id>                (a transcript's "Answered from" link)
 //   ?tab=improvements&session=<id>         (Improvements tab with a conversation drawer open)
 export default function DocumentsPage() {
-  const { ws } = useSession();
+  const { ws, bots } = useSession();
   const router = useRouter();
   const q = router.query;
   const tab = TAB_IDS.includes(q.tab) ? q.tab : 'documents';
@@ -57,10 +57,10 @@ export default function DocumentsPage() {
       <div className="mb-4">
         <Segmented label="Section" value={tab} onChange={setTab} options={TABS} />
       </div>
-      {tab === 'documents' && <DocumentManager ws={ws} audience="client" initialMode={docMode} prefillQuestion={prefillQuestion} focusDocId={focusDocId} />}
+      {tab === 'documents' && <DocumentManager ws={ws} audience="client" initialMode={docMode} prefillQuestion={prefillQuestion} focusDocId={focusDocId} bots={bots} />}
       {tab === 'catalog' && <CatalogPanel ws={ws} />}
       {tab === 'sync' && <SitemapSync ws={ws} audience="client" />}
-      {tab === 'improvements' && <ImprovementsPanel ws={ws} openId={openSession} onOpenChange={onOpenSession} />}
+      {tab === 'improvements' && <ImprovementsPanel ws={ws} openId={openSession} onOpenChange={onOpenSession} bots={bots} />}
     </>
   );
 }

@@ -1,4 +1,4 @@
-const { runTenantChat, parseBotType, ChatRequestError } = require('./tenantChat');
+const { runTenantChat, parseBotType, assertBotDeployed, ChatRequestError } = require('./tenantChat');
 const { logger } = require('../lib/logger');
 const { transcribeLocked, synthesizeSpeech, isS2sConfigured } = require('./shared/speechToSpeech');
 const { detectLanguage } = require('../engine/language');
@@ -59,9 +59,11 @@ async function runVoiceChat({ tenant, audio, body = {}, sandbox = false, guardra
   if (!isS2sConfigured()) throw new ChatRequestError('voice conversations are not configured', 503);
 
   const picked = pickLanguage(body.language); // 'en' | 'hi' | null (null = auto-detect)
-  const bot = parseBotType(body);
+  const bot = parseBotType(body, tenant);
   if (!bot.ok) throw new ChatRequestError(bot.error, 400);
   const botType = bot.value;
+  // Before any STT/TTS spend: a bot the company doesn't deploy never answers.
+  assertBotDeployed({ tenant, botType, sandbox, route: 'voice-chat' });
   const sessionId = typeof body.sessionId === 'string' ? body.sessionId : null;
 
   // Monthly voice-minute cap (Feature 4) — LIVE chats only; the owner's sandbox

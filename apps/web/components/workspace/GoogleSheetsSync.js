@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, CardHeader, Checkbox, Field, Input, Spinner } from '../ui';
 import { useToast } from '../ui/toast';
+import { defaultEventFor, eventsFor } from '../../lib/botPreferences';
 
 // Google Sheets sync (Feature 8, services/sheetsSync.js). Connect a Google
 // account (tokens live encrypted on the server, never here), pick a spreadsheet,
@@ -20,7 +21,8 @@ function fmtWhen(v) {
   try { return new Date(v).toLocaleString(); } catch { return String(v); }
 }
 
-export default function GoogleSheetsSync({ ws }) {
+// bots: the deployed bots; only their events are offered (lib/botPreferences.js).
+export default function GoogleSheetsSync({ ws, bots = ['support', 'sales'] }) {
   const toast = useToast();
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -28,7 +30,7 @@ export default function GoogleSheetsSync({ ws }) {
   const [saving, setSaving] = useState(false);
   const [sheetId, setSheetId] = useState('');
   const [sheetName, setSheetName] = useState('');
-  const [events, setEvents] = useState(['lead.created']);
+  const [events, setEvents] = useState(() => defaultEventFor(bots));
 
   const load = useCallback(async () => {
     try {
@@ -36,7 +38,7 @@ export default function GoogleSheetsSync({ ws }) {
       setStatus(s);
       setSheetId(s.spreadsheetId || '');
       setSheetName(s.spreadsheetName || '');
-      setEvents(s.events?.length ? s.events : ['lead.created']);
+      setEvents(s.events?.length ? s.events : defaultEventFor(bots));
     } catch (e) { toast.error(e.message); } finally { setLoading(false); }
   }, [ws, toast]);
   useEffect(() => { load(); }, [load]);
@@ -84,7 +86,7 @@ export default function GoogleSheetsSync({ ws }) {
     return <Card className="flex items-center gap-2 p-6 text-sm text-fg-3"><Spinner className="h-4 w-4" />Loading Google Sheets…</Card>;
   }
 
-  const allEvents = status.availableEvents || Object.keys(EVENT_LABELS);
+  const allEvents = eventsFor(bots, status.availableEvents || Object.keys(EVENT_LABELS));
 
   return (
     <Card>

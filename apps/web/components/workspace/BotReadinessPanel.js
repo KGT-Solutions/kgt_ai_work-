@@ -62,6 +62,9 @@ function Distribution({ d }) {
     );
   }
   const pct = (n) => `${Math.max(0, (n / d.total) * 100)}%`;
+  if (d.deployed?.length === 1) {
+    return <p className="text-xs text-fg-3">Your {d.deployed[0] === 'sales' ? 'Sales' : 'Support'} Bot answers from all <b className="font-medium text-fg-2">{d.total}</b> sections.</p>;
+  }
   return (
     <div className="space-y-2">
       <div className="flex h-2 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
