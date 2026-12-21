@@ -110,6 +110,16 @@ for (const [name, createDriver] of Object.entries(DRIVERS)) {
         await s.del('k');
       });
 
+      test('del clears a key whatever it holds: a rate-limit window or a counter too', async () => {
+        await s.incrWindow('w', 60000);
+        await s.incrWindow('w', 60000);
+        await s.del('w');
+        assert.equal(await s.countWindow('w', 60000), 0);
+        await s.incr('c');
+        await s.del('c');
+        assert.equal(await s.number('c'), 0);
+      });
+
       test('set overwrites', async () => {
         await s.set('k', 'first', 1000);
         await s.set('k', 'second', 1000);

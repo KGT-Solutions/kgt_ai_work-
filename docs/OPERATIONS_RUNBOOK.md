@@ -195,9 +195,12 @@ Work down this list:
 2. **Is the key live?** A revoked or rotated key returns 401 on every message.
    Check the tenant's Keys page against what is actually in their page source.
 3. **Is the slug right?** A wrong slug is a 404. The slug is the routing key.
-4. **Are they rate limited?** 30 chats per 10 minutes per tenant by default
-   (`TENANT_CHAT_RATE_LIMIT_MAX`, `TENANT_CHAT_RATE_LIMIT_WINDOW_MIN`). A busy
-   site needs this raised — it is a cost guard, not a security control.
+4. **Are they rate limited?** Visitors see "Too many chat requests" once the
+   company has used its chat cap: 300 AI-answered turns per 10 minutes by
+   default (`TENANT_CHAT_RATE_LIMIT_MAX`, `TENANT_CHAT_RATE_LIMIT_WINDOW_MIN`);
+   cached answers and small talk don't count. `GET /api/v1/tenants/:id` shows
+   the cap in force (`chatCap`). A busy site needs its own, higher cap — see
+   "Raise a tenant's chat limit". It is a cost guard, not a security control.
 5. **Is it platform-wide?** Try the showcase tenant. If that fails too, go to
    §3.2.
 
@@ -232,7 +235,7 @@ docker exec -it kgt-ai-hub-postgres psql -U kgthub -d kgthub -c \
 
 | Pattern | Likely cause | Action |
 |---|---|---|
-| One tenant far above the rest | a busy site, or a scraped widget | confirm with them; lower `TENANT_CHAT_RATE_LIMIT_MAX` if abusive |
+| One tenant far above the rest | a busy site, or a scraped widget | confirm with them; if abusive, give that company a lower cap (`PATCH /api/v1/tenants/:id { "chatRateLimitMax": 100 }`) |
 | Cache hit rate near zero | documents being edited constantly, which invalidates the cache | expected during onboarding; should settle |
 | Cost per answer rising with no traffic change | a fallback provider is serving most traffic | check `[llm]` lines — the primary may be failing silently per request |
 | Many audit calls | a client re-running the readiness check repeatedly | expected; it is rate-limited at 12 per 10 min |
@@ -284,9 +287,22 @@ live widget offline.
 
 ### Raise a tenant's chat limit
 
-`TENANT_CHAT_RATE_LIMIT_MAX` / `TENANT_CHAT_RATE_LIMIT_WINDOW_MIN` are
-**platform-wide**, not per tenant. Raising them raises the ceiling for everyone,
-so weigh it against total LLM spend. Recreate the API container afterwards.
+For **one company** (a busy site, a bigger plan), signed in as KGT staff:
+
+```
+PATCH /api/v1/tenants/<tenantId>
+{ "chatRateLimitMax": 3000 }      # AI-answered turns per 10 minutes; 1 to 100000
+{ "chatRateLimitMax": null }      # back to the platform default
+```
+
+It applies from the next message, no restart. The response's `chatCap` shows
+the cap now in force. Weigh it against the LLM bill: at the cap, that company
+can make this many AI calls every 10 minutes, and the provider's own quota
+(Groq Dev Tier, etc.) must allow it.
+
+For **everyone**: `TENANT_CHAT_RATE_LIMIT_MAX` / `TENANT_CHAT_RATE_LIMIT_WINDOW_MIN`
+set the default for companies without their own cap. Recreate the API
+container afterwards.
 
 ### Delete a tenant (erasure request)
 

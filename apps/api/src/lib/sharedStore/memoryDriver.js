@@ -73,8 +73,11 @@ function createMemoryDriver() {
       sweepValues();
     },
 
+    /** Deletes the key whatever it holds, as Redis DEL does (a value, a window or a counter). */
     async del(key) {
       values.delete(key);
+      windows.delete(key);
+      counters.delete(key);
     },
 
     /** Monotonic counter, no expiry: the per-tenant knowledge generation. */

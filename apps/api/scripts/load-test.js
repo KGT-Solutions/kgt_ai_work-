@@ -71,6 +71,7 @@ const KNOWN = [
   ['What colours does the Orbit Desk come in?', 'Oak, walnut and white.'],
   ['Is shipping free?', 'Shipping is free above Rs 10,000.']
 ];
+const TOPICS = [/desk|orbit/i, /chair|halo/i, /return|damaged|refund/i, /ship|deliver/i];
 const UNKNOWN = ['Do you sell aquarium supplies?', 'Can I pay with bitcoin?', 'Do you have a showroom in Pune?'];
 const SMALL_TALK = ['hi', 'hello', 'thanks!'];
 
@@ -89,10 +90,17 @@ function fakeProvider() {
         const inputs = [].concat(data.input || []);
         await sleep(rand(40, 120));
         return send(200, {
+          // Topic vectors shaped like a real embedding model's similarities
+          // (engine/confidence.js: unrelated text ~0.10-0.21, a strong match
+          // ~0.65-0.78): one dimension per topic the text mentions, plus a small
+          // shared background. A question and the document on its topic score
+          // high; an unrelated question scores ~0.2. Random vectors made every
+          // question miss, so the bot handed off without ever asking the AI.
           data: inputs.map((text, index) => {
-            const seed = crypto.createHash('sha256').update(String(text)).digest();
-            const v = Array.from({ length: 1536 }, (_, i) => ((seed[i % 32] / 255) - 0.5) * (1 + (i % 7) / 7));
-            const norm = Math.hypot(...v) || 1;
+            const v = new Array(1536).fill(0);
+            TOPICS.forEach((re, i) => { if (re.test(String(text))) v[i] = 1; });
+            v[TOPICS.length] = 0.2;
+            const norm = Math.sqrt(v.reduce((s, x) => s + x * x, 0));
             return { index, embedding: v.map((x) => x / norm) };
           }),
           usage: { prompt_tokens: 10, total_tokens: 10 }
@@ -107,8 +115,13 @@ function fakeProvider() {
       let text = null;
       if (/spam and abuse filter/.test(system)) text = 'OK';
       else if (/reference material only/.test(user)) {
+        llmStats.answerPrompts = (llmStats.answerPrompts || 0) + 1;
         const hit = KNOWN.find(([q]) => user.includes(q));
         text = hit ? `${hit[1]}\nSOURCE_EXCERPT: 1` : 'NO_ANSWER_IN_TENANT_KB';
+      } else if (/^[A-Z][A-Z ]*:\n/.test(user)) {
+        // A bridge reply (engine/bridgeReply.js): a greeting or a message the
+        // knowledge doesn't cover, answered in the bot's own voice.
+        text = 'Happy to help! Ask me about our desks, chairs, delivery or returns.';
       }
       if (text === null) return send(503, { error: { message: 'unavailable' } });
       return send(200, { choices: [{ message: { content: text }, finish_reason: 'stop' }], usage: { prompt_tokens: 400, completion_tokens: 40 } });
@@ -236,23 +249,36 @@ async function main() {
   const deadline = Date.now() + DURATION_S * 1000;
   let stopping = false;
   const turnsBySession = new Map();
+  const grounded = { asked: 0, right: 0, misses: new Map() };
 
   async function visitor(n) {
     const c = companies[n % companies.length];
     const ip = nextIp();
     let sessionId;
+    // One conversation = one bot (the widget opens on Sales or Support).
+    let botType = Math.random() < 0.5 ? 'sales' : 'support';
     await sleep(rand(0, 3000)); // ramp up
     while (!stopping && Date.now() < deadline) {
       const roll = Math.random();
-      const query = roll < 0.6 ? pick(KNOWN)[0] : roll < 0.85 ? pick(UNKNOWN) : pick(SMALL_TALK);
-      const botType = Math.random() < 0.5 ? 'sales' : 'support';
-      const kind = roll < 0.6 ? 'chat: answered' : roll < 0.85 ? 'chat: not in docs' : 'chat: small talk';
+      // Returns are a Support topic: the Sales bot rightly hands those off, so it is not asked them.
+      const known = pick(botType === 'sales' ? KNOWN.filter(([q]) => !/return/i.test(q)) : KNOWN);
+      const query = roll < 0.6 ? known[0] : roll < 0.85 ? pick(UNKNOWN) : pick(SMALL_TALK);
+      const kind = roll < 0.6 ? 'chat: in the docs' : roll < 0.85 ? 'chat: not in docs' : 'chat: small talk';
       const r = await call(kind, 'POST', `/api/v1/tenant-chat/${c.tenant.slug}/chat`, { apiKey: c.apiKey, ip, body: { query, botType, ...(sessionId ? { sessionId } : {}) } });
+      // Did a question the documents cover get its real answer (not a handoff)?
+      if (roll < 0.6 && r.status === 200) {
+        grounded.asked += 1;
+        if (String(r.body?.answer || '').includes(known[1].replace(/\.$/, ''))) grounded.right += 1;
+        else {
+          const miss = `${botType} "${query}" → ${String(r.body?.answer || '').replace(/\s+/g, ' ').slice(0, 90)}`;
+          grounded.misses.set(miss, (grounded.misses.get(miss) || 0) + 1);
+        }
+      }
       if (r.status === 200 && r.body?.sessionId) {
         sessionId = r.body.sessionId;
         turnsBySession.set(sessionId, (turnsBySession.get(sessionId) || 0) + 1);
       }
-      if (Math.random() < 0.08) sessionId = undefined; // the visitor leaves; a new one arrives
+      if (Math.random() < 0.08) { sessionId = undefined; botType = Math.random() < 0.5 ? 'sales' : 'support'; } // the visitor leaves; a new one arrives
       // Reading the reply and typing the next message. People don't send more
       // than a few messages a minute, and the platform caps one visitor at 20 a
       // minute per company (TENANT_CHAT_VISITOR_RATE_LIMIT_MAX): a faster loop
@@ -312,7 +338,9 @@ async function main() {
   const limited = loadSamples.filter((s) => s.status === 429).length;
   out(`Throughput: ${(total / elapsed).toFixed(1)} requests/s (${total} requests). Server errors or dropped connections: ${serverErrors}. Rate-limited (429): ${limited}.`);
   for (const [what, n] of [...refusals].sort((a, b) => b[1] - a[1]).slice(0, 5)) out(`  ${n}× ${what}`);
-  out(`AI provider calls: ${llmStats.chat} chat, ${llmStats.embeddings} embeddings. Conversations: ${turnsBySession.size}.`);
+  out(`AI provider calls: ${llmStats.chat} chat (${llmStats.answerPrompts || 0} of them grounded answers), ${llmStats.embeddings} embeddings. Conversations: ${turnsBySession.size}.`);
+  out(`Questions the documents cover: ${grounded.right} of ${grounded.asked} answered with the right fact (the rest handed off or failed).`);
+  for (const [miss, n] of [...grounded.misses].sort((a, b) => b[1] - a[1]).slice(0, 5)) out(`  missed ${n}×: ${miss}`);
   out(`/health while under load (separate probe process): p50 ${pct(mon.health, 50)}ms, p99 ${pct(mon.health, 99)}ms, max ${Math.max(0, ...mon.health)}ms.`);
   out(`Load generator's own event-loop delay (not the API): p99 ${(ownLag.percentile(99) / 1e6).toFixed(0)}ms, max ${(ownLag.max / 1e6).toFixed(0)}ms. Host load average at the end: ${os.loadavg()[0].toFixed(1)} on ${os.cpus().length} CPUs.`);
   out(`API memory (RSS): ${rssStart?.toFixed(0)}MB at start, peak ${Math.max(...mon.rss).toFixed(0)}MB, ${mon.rss.at(-1)?.toFixed(0)}MB at end.`);
@@ -337,10 +365,12 @@ async function main() {
     `${cutOff.length ? ` (${[...new Set(cutOff.map((s) => s.status))].join(', ')})` : ''}.`);
   out();
 
-  const answeredP95 = pct((samples.get('chat: answered') || []).filter((s) => s.phase === 'load' && s.status === 200).map((s) => s.ms), 95);
+  const answeredP95 = pct((samples.get('chat: in the docs') || []).filter((s) => s.phase === 'load' && s.status === 200).map((s) => s.ms), 95);
   const checks = [
     ['no server errors or dropped connections under load', serverErrors === 0],
     [`answered chat p95 ≤ ${LLM_MS * 2 + 1500}ms (two AI calls at most, plus 1.5s)`, answeredP95 <= LLM_MS * 2 + 1500],
+    ['at least 95% of questions the documents cover got the right answer (unless the company cap refused them)',
+      grounded.asked === 0 || grounded.right / grounded.asked >= 0.95 || limited > 0],
     ['/health p99 under 250ms (the event loop never stalls)', pct(mon.health, 99) < 250],
     ['the deploy cut no request off mid-flight', cutOff.length === 0],
     ['the process exited cleanly (code 0) after SIGTERM', result.code === 0]

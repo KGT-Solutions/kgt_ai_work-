@@ -77,6 +77,7 @@ The same app on real Prisma and real SQL, for what an in-memory stub can't prove
 
 - **`tenantIsolation.test.js`** — two companies, each signed in with its own session and API key. Company A cannot list, read, edit or delete company B's documents, leads or tickets (another company's ids answer 404 and nothing changes); a widget API key never works for another company; another company's chat session id starts a fresh session instead of joining theirs; each company's bots load only their own knowledge; staff see both; deleting a company cascades to everything it owns and nothing else.
 - **`constraints.test.js`** — rules the database enforces itself: one account per email (in any letter case), one self-serve company per signup email, CHECK constraints on bot types, ticket kinds, summary states, readiness scores and bot preference, unique API key hashes and verification rows.
+- **`chatCap.test.js`** — the per-company chat cap counts only turns that called the AI (greetings, small talk, cached answers and turns during an AI outage are free); AI turns from different visitors share one allowance and the next one is refused with 429; another company is unaffected; staff see the cap in force, give one company its own, and put it back on the default with `null`; bad values are refused by the API and by the database CHECK; a company cannot set its own.
 - **`reliability.test.js`** — what a visitor gets when something fails: a hung AI provider is abandoned after `LLM_TIMEOUT_MS` with a polite reply in seconds; a provider that is down hands over to the next in the chain; the outage reply is never cached, so the next ask after recovery is answered; with Redis unreachable chat still answers in well under a second; 40 visitors at once are all answered; one visitor sending 5 messages at once keeps every message and the session count adds up.
 
 ## Layer 3 — System (`apps/api/test/system/`)
@@ -86,7 +87,7 @@ The complete application as deployed:
 | Suite | Requirement |
 |---|---|
 | `http.test.js` | `/health`; unknown API paths are JSON 404s; malformed JSON → 400; >10MB → 413; every protected prefix refuses no / forged tokens; CORS open for the widget only; widget script served |
-| `rateLimits.test.js` | with shipped defaults: signup code 5 / 15 min / IP (another visitor unaffected), pre-flight audit 12 / 10 min / IP, client sign-in 10 / 15 min / IP, widget chat 30 / 10 min per company whatever the IP |
+| `rateLimits.test.js` | with shipped defaults: signup code 5 / 15 min / IP (another visitor unaffected), pre-flight audit 12 / 10 min / IP, client sign-in 10 / 15 min / IP (the per-company chat cap is in `test/db/chatCap.test.js`) |
 | `databaseResilience.test.js` | the real server process with its database unreachable: stays up, `/health` answers, DB-backed requests fail as a generic JSON 500 that leaks no connection string, no crash under repeated failures |
 | `gracefulShutdown.test.js` | the real server process stopped as Docker stops it (SIGTERM) with a request in flight: the request still gets its answer and the process exits 0 on its own; an idle server stops at once |
 | `migrations.test.js` | migration folders are timestamped and ordered; every migration is applied; the migrated database matches `schema.prisma` exactly (`prisma migrate diff --exit-code`) — a schema change without a migration fails here |

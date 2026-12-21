@@ -1,4 +1,5 @@
 const { logger } = require('../lib/logger');
+const { noteAiCall } = require('./aiCallScope');
 // Thin LLM orchestration layer. Uses Node's built-in `fetch` (Node >= 18) so
 // no SDK dependency is required. Supports Groq, OpenAI, and Anthropic
 // (Claude). generateAnswer() tries LLM_PRIMARY first, then each provider in
@@ -334,6 +335,7 @@ async function generateAnswer({ systemPrompt, userPrompt, maxTokens }) {
     }
     try {
       const result = await caller({ systemPrompt, userPrompt, maxTokens });
+      noteAiCall(); // what the per-company chat cap counts (engine/aiCallScope.js)
       if (attempts.length) {
         // Answered, but not by the primary — worth knowing (a dead primary
         // key otherwise hides behind a working fallback indefinitely).

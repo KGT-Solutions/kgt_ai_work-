@@ -13,7 +13,8 @@ function signClientToken(user) {
 
 const TENANT_FIELDS = {
   id: true, slug: true, name: true, industryLabel: true, persona: true, active: true,
-  outOfScopeMessage: true, minConfidence: true, signupEmail: true, botPreference: true, createdAt: true
+  outOfScopeMessage: true, minConfidence: true, signupEmail: true, botPreference: true, createdAt: true,
+  chatRateLimitMax: true // the dashboard test chat uses the company's own chat cap (services/tenantChat.js)
 };
 
 async function requireClient(req, res, next) {

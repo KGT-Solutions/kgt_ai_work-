@@ -8,7 +8,7 @@ const { matchCatalogProducts } = require('./catalogIngest');
 const { productIntent, isProductFollowUp } = require('./shared/productMatch');
 const { store, keys } = require('../lib/sharedStore');
 const { createTenantSupportProfile, createTenantSalesProfile } = require('../domains/tenantProfile');
-const { createIpRateLimiter } = require('../utils/ipRateLimit');
+const { countAiCalls } = require('../engine/aiCallScope');
 const { pickFollowUps } = require('./followUps');
 const { trackLeadActivity } = require('./leads');
 const { recordTurn } = require('./chatSessions');
@@ -48,20 +48,49 @@ const PRODUCT_CONTEXT_TTL_MS = 30 * 60 * 1000;
 // enough to span one conversation, short enough to forget an abandoned one.
 const FORM_GATE_TTL_MS = 6 * 60 * 60 * 1000;
 
-// Per tenant, not per IP: bounds each tenant's LLM spend however many
-// visitors its widget has. The limiter keys by any string.
+// The per-company chat cap. Per company, not per visitor: it bounds each
+// company's AI bill however many visitors its widget has (per-visitor limits
+// are in routes/tenantChat.routes.js).
 //
-// This is abuse protection, not a capacity limit, and the default is sized
-// that way: 30 per 10 minutes is 3 messages a minute for an ENTIRE company's
-// website, shared by every visitor at once — and the dashboard's own test
-// chat draws from the same bucket, so a tenant trying their bots could lock
-// their visitors out. Retrieval costs well under a millisecond per turn
-// (scripts/bench-retrieval.js), so the ceiling here is the LLM bill, not the
-// server. Lower it per deployment if a provider quota needs protecting.
-const isTenantRateLimited = createIpRateLimiter({ name: 'tenant-chat',
-  max: Number(process.env.TENANT_CHAT_RATE_LIMIT_MAX || 300),
-  windowMs: Number(process.env.TENANT_CHAT_RATE_LIMIT_WINDOW_MIN || 10) * 60 * 1000
-});
+// It counts only turns that actually called the AI. A cached answer, a
+// greeting or small talk costs nothing, so it never uses up the allowance:
+// the cap exists for the bill, and counting free turns only locked busy sites
+// out sooner (the load test showed every visitor on a busy site getting "Too
+// many chat requests" at ~30 messages a minute, most of them free).
+//
+// How many: Tenant.chatRateLimitMax when KGT staff have set one for this
+// company (PATCH /api/v1/tenants/:id), otherwise TENANT_CHAT_RATE_LIMIT_MAX
+// (300), per TENANT_CHAT_RATE_LIMIT_WINDOW_MIN (10). The dashboard's own test
+// chat draws from the same allowance.
+//
+// The check happens before the turn and the count after it, so a handful of
+// turns arriving at the same instant can go a few over: it is a cost guard,
+// not an exact quota.
+const DEFAULT_CHAT_CAP = 300;
+// The most staff can set for one company: a typo of an extra zero or two
+// should not quietly remove the cost guard.
+const MAX_CHAT_CAP = 100000;
+function chatCapFor(tenant) {
+  const own = Number(tenant?.chatRateLimitMax);
+  if (Number.isInteger(own) && own > 0) return { max: own, isDefault: false, windowMinutes: chatCapWindowMinutes() };
+  const env = Number(process.env.TENANT_CHAT_RATE_LIMIT_MAX);
+  return { max: Number.isFinite(env) && env > 0 ? env : DEFAULT_CHAT_CAP, isDefault: true, windowMinutes: chatCapWindowMinutes() };
+}
+function chatCapWindowMinutes() {
+  const n = Number(process.env.TENANT_CHAT_RATE_LIMIT_WINDOW_MIN);
+  return Number.isFinite(n) && n > 0 ? n : 10;
+}
+const chatCapKey = (tenantId) => keys.rateLimit('tenant-chat', tenantId);
+
+async function overChatCap(tenant) {
+  const cap = chatCapFor(tenant);
+  const used = await store().countWindow(chatCapKey(tenant.id), cap.windowMinutes * 60 * 1000);
+  return used >= cap.max;
+}
+
+async function countAiTurn(tenant) {
+  await store().incrWindow(chatCapKey(tenant.id), chatCapFor(tenant).windowMinutes * 60 * 1000);
+}
 
 const BOT_TYPES = Object.keys(BOT_PROFILE_FACTORIES);
 
@@ -116,8 +145,22 @@ function assertBotDeployed({ tenant, botType, sandbox, route }) {
  * @returns {Promise<object>} the bot's result (without its confidence score) plus followUps
  *   (0-3 suggested next questions), sessionId and the botType that answered
  * @throws {ChatRequestError} for invalid input (400) or rate limiting (429)
+ *
+ * The turn counts toward the company's chat cap only if it called the AI (see
+ * chatCapFor above), including a turn that failed after doing so.
  */
-async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefined, guardrails = null }) {
+async function runTenantChat(args) {
+  try {
+    const { value, aiCalls } = await countAiCalls(() => runTenantChatTurn(args));
+    if (aiCalls > 0) await countAiTurn(args.tenant);
+    return value;
+  } catch (err) {
+    if (err?.aiCalls > 0) await countAiTurn(args.tenant).catch(() => {});
+    throw err;
+  }
+}
+
+async function runTenantChatTurn({ tenant, body, sandbox = false, imageDeps = undefined, guardrails = null }) {
   const query = String(body?.query || '').trim();
   // A photo on its own is a valid message — the widget says so ("either text
   // or an image is required") and sends one with no query — so a turn is
@@ -152,7 +195,7 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // Echoed back in the response so the UI knows which language this turn used.
   const language = resolveLanguage(body?.language, query);
 
-  if (await isTenantRateLimited(tenant.id)) {
+  if (await overChatCap(tenant)) {
     throw new ChatRequestError('Too many chat requests. Please wait a few minutes and try again.', 429);
   }
 
@@ -657,5 +700,7 @@ module.exports = {
   parseBotType,
   ChatRequestError,
   MAX_QUERY_LEN,
-  BOT_TYPES
+  BOT_TYPES,
+  chatCapFor,
+  MAX_CHAT_CAP
 };

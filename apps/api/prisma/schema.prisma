@@ -74,6 +74,12 @@ model Tenant {
   entImageUpload       Boolean   @default(false)
   entVoiceInput        Boolean   @default(false)
   entSpeechToSpeech    Boolean   @default(false)
+  // This company's chat cap: AI-answered chat turns allowed per
+  // TENANT_CHAT_RATE_LIMIT_WINDOW_MIN (10). Null = the platform default,
+  // TENANT_CHAT_RATE_LIMIT_MAX (300). Set ONLY by KGT operators, for a busy
+  // site's plan (services/tenantChat.js chatCapFor). CHECK 1..100000 in
+  // migration 20261221090000_tenant_chat_cap.
+  chatRateLimitMax     Int?
   // Pre-flight knowledge audit (services/botAuditor.js): the latest report,
   // its 0-100 score and level, and a hash of the documents it judged — a
   // different hash now means documents changed since and the report is stale.
