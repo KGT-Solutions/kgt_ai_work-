@@ -74,6 +74,28 @@ app.use(express.urlencoded({ limit: '10mb', extended: true }));
 // Tenant chat widget: customers embed it with one
 // <script src="{API_BASE}/widgets/tenant-chat-widget.js" data-tenant-id data-api-key> tag.
 app.use('/widgets', express.static(path.join(__dirname, '../public/widgets')));
+// Orb demo website (public/demo): a permanent sample page that loads the same
+// widget for any tenant named in its #fragment (tenant, key, bot), so a bot can
+// be tried "on a website" before it is installed. Its CSP widens helmet's
+// default only where the widget needs it: spoken replies play from data: audio,
+// and a brand logo may be hosted on the tenant's own https site.
+app.use('/demo', (req, res, next) => {
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "connect-src 'self'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' data: blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data: https:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+    "form-action 'none'"
+  ].join('; '));
+  res.setHeader('Permissions-Policy', 'microphone=(self)');
+  next();
+}, express.static(path.join(__dirname, '../public/demo')));
 
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
 

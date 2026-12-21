@@ -419,3 +419,12 @@ export const API_KEY_PLACEHOLDER = 'YOUR_API_KEY';
 // (public/widgets/tenant-chat-widget.js). Without it the widget shows both bots.
 export const embedSnippet = (slug, apiKey, bot) =>
   `<script src="${BASE_URL}/widgets/tenant-chat-widget.js"\n        data-tenant-id="${slug}"\n        data-api-key="${apiKey || API_KEY_PLACEHOLDER}"${bot ? `\n        data-bot="${bot}"` : ''}\n        defer></script>`;
+
+// The API's permanent demo website (apps/api/public/demo), running this bot.
+// Everything rides in the #fragment, which the browser never sends to a server.
+// Without a key the page opens its setup form with the tenant filled in.
+export const demoSiteUrl = (slug, apiKey, bot) => {
+  const p = new URLSearchParams({ tenant: slug, bot: bot || 'sales' });
+  if (apiKey) p.set('key', apiKey);
+  return `${BASE_URL}/demo/#${p.toString()}`;
+};
