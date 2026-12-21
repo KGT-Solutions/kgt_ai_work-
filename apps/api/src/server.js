@@ -5,9 +5,10 @@ const { describeLlmConfig, verifyLlmModels } = require('./engine/llmClient');
 const { verifyMailer, mailFrom } = require('./services/mailer');
 const { confirmationCooldownMs } = require('./services/leads');
 const { startSessionSummaryWorker, autoSummaryEnabled } = require('./services/chatSessions');
-const { startRetentionWorker } = require('./services/retention');
-const { startKnowledgeSyncWorker } = require('./services/knowledgeSync');
-const { describeSharedStore } = require('./lib/sharedStore');
+const { startRetentionWorker, stopRetentionWorker } = require('./services/retention');
+const { startKnowledgeSyncWorker, stopKnowledgeSyncWorker } = require('./services/knowledgeSync');
+const { describeSharedStore, closeStore } = require('./lib/sharedStore');
+const { createGracefulShutdown } = require('./lib/gracefulShutdown');
 const { notifyError } = require('./services/errorAlerts');
 
 // A config problem gets a readable list of what to fix, not a stack trace.
@@ -111,12 +112,13 @@ process.on('uncaughtException', (err) => {
 // corsPolicy.js (and CORS_ORIGINS), not here.
 
 const port = process.env.PORT || 4000;
-app.listen(port, () => {
+let stopSessionSummaries = null;
+const server = app.listen(port, () => {
   logger.info(`KGT AI Hub API running at http://localhost:${port}`);
   // Conversation summaries are on demand (a button beside each chat in
   // Conversations); SESSION_AUTO_SUMMARY=true brings back summarizing every idle
   // conversation (services/chatSessions.js). Here, not in app.js, so tests don't start it.
-  if (autoSummaryEnabled()) startSessionSummaryWorker();
+  if (autoSummaryEnabled()) stopSessionSummaries = startSessionSummaryWorker();
   // Chat-log retention (Feature 16). Fixed 30-day server policy, so the sweep
   // runs by default; set RETENTION_SWEEP_ENABLED=false to pause it.
   startRetentionWorker();
@@ -124,3 +126,17 @@ app.listen(port, () => {
   // so a deployment that hasn't opted in never crawls on its own.
   startKnowledgeSyncWorker();
 });
+
+// Stop cleanly on SIGTERM (docker stop, deploys) and SIGINT: finish the
+// requests in flight, then close everything. See lib/gracefulShutdown.js.
+const { shutdown } = createGracefulShutdown({
+  server,
+  cleanups: [
+    { name: 'background workers', run: () => { stopSessionSummaries?.(); stopRetentionWorker(); stopKnowledgeSyncWorker(); } },
+    { name: 'crawler browser', run: () => require('./services/shared/crawlerBrowser').closeBrowser() },
+    { name: 'shared store', run: () => closeStore() },
+    { name: 'database', run: () => require('./lib/prisma').$disconnect() }
+  ]
+});
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

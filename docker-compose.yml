@@ -130,6 +130,10 @@ services:
     # doesn't — every Chromium helper process the crawler's browser tier
     # spawns would otherwise linger as a zombie after it exits.
     init: true
+    # Docker's default is 10s between SIGTERM and SIGKILL, shorter than one
+    # slow chat turn. The API drains requests in flight for up to
+    # SHUTDOWN_GRACE_MS (30s, src/lib/gracefulShutdown.js); this must be longer.
+    stop_grace_period: 40s
     deploy:
       replicas: ${API_REPLICAS:-2}
     environment:

@@ -55,6 +55,13 @@ function resetStore() {
   driver = null;
 }
 
+/** Closes the driver's connection, if it has one and was ever built (shutdown). */
+async function closeStore() {
+  const current = driver;
+  driver = null;
+  if (current && typeof current.close === 'function') await current.close();
+}
+
 // ── Keyspace. One flat namespace with a prefix per concern, so a Redis
 // instance shared with anything else can't collide and keys are greppable.
 const keys = {
@@ -96,5 +103,5 @@ function describeSharedStore() {
 }
 
 module.exports = {
-  store, resetStore, resetSharedStore: resetStore, keys, driverName, describeSharedStore, DRIVERS
+  store, resetStore, resetSharedStore: resetStore, closeStore, keys, driverName, describeSharedStore, DRIVERS
 };

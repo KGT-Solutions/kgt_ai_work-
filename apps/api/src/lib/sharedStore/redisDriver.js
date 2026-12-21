@@ -39,6 +39,12 @@ const { logger } = require('../logger');
 
 const CONNECT_TIMEOUT_MS = 5000;
 const COMMAND_TIMEOUT_MS = 1000;
+// The most any one store call may hold a request, queued or sent.
+const OPERATION_DEADLINE_MS = 1000;
+// ioredis states in which a command would only wait in the offline queue for a
+// connection that has already been lost. 'wait'/'connecting'/'connect' are the
+// first connection at boot and are allowed to queue (bounded by the deadline).
+const DOWN_STATES = new Set(['reconnecting', 'close', 'end']);
 // One line per failing operation would flood the log while Redis is down.
 const LOG_EVERY_MS = 30000;
 
@@ -87,17 +93,43 @@ function createRedisDriver() {
     );
   });
 
-  /** Runs a command, returning `fallback` and logging if Redis can't answer. */
+  function noteFailure(label, message) {
+    const now = Date.now();
+    if (now - lastLoggedAt > LOG_EVERY_MS) {
+      lastLoggedAt = now;
+      logger.error(`[sharedStore] Redis ${label} failed (${message}); using the degraded fallback`);
+    }
+  }
+
+  /**
+   * Runs a command, returning `fallback` and logging if Redis can't answer.
+   *
+   * Fast, not just eventually: a chat turn makes several store calls, and
+   * while Redis was down each one sat in the offline queue until the next
+   * reconnect attempt failed (up to 2s apart), which turned every chat reply
+   * into a 4–6s wait. So once the connection is known to be lost, calls go
+   * straight to the fallback; and every call has a hard deadline, because
+   * commandTimeout only starts once a command is actually sent.
+   */
   async function guarded(label, fn, fallback) {
-    try {
-      return await fn();
-    } catch (err) {
-      const now = Date.now();
-      if (now - lastLoggedAt > LOG_EVERY_MS) {
-        lastLoggedAt = now;
-        logger.error(`[sharedStore] Redis ${label} failed (${err.message}); using the degraded fallback`);
-      }
+    if (DOWN_STATES.has(client.status)) {
+      noteFailure(label, `not connected (${client.status})`);
       return fallback;
+    }
+    const pending = Promise.resolve().then(fn);
+    pending.catch(() => {}); // it may settle after the deadline below; never an unhandled rejection
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${OPERATION_DEADLINE_MS}ms`)), OPERATION_DEADLINE_MS);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([pending, deadline]);
+    } catch (err) {
+      noteFailure(label, err.message);
+      return fallback;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
