@@ -26,12 +26,22 @@ the backend. Keep this list in sync as endpoints land.
 These render from hardcoded `DATA` constants, not live endpoints (by design — "swap for an
 API/state source later"). Layout/responsive work is done; the data wiring is pending.
 
+_Updated 2026-12-21: Overview, Knowledge, Install, Leads, Tickets and Usage are now wired —
+only the three below still carry mock data._
+
 | Page | File | State |
 |------|------|-------|
-| **Overview** | `pages/overview/index.js` | Whole page is mock (`DATA`) — "To wire real data later, replace the `DATA` constant". |
-| **Actions** | `pages/actions/index.js` | Mock (`DATA`) — actions/templates/integrations are placeholders; on/off is local state only. Edit/delete not wired. |
-| **Knowledge** | `pages/knowledge/index.js` | Table + readiness are **wired** to the real workspace API; the add-knowledge flows (scan/upload/write) are wired; delete is wired. |
-| **Test Orb** | `pages/testorb/index.js` | Chat, FAQs, readiness and sources are **wired** to the real API; only the two items in §1 are blocked. |
+| **Actions** | `pages/actions/index.js` | **Full mock** (`DATA`) — actions/templates/integrations are placeholders; on/off is local state only. Edit/delete not wired. |
+| **Conversations** | `pages/conversations/index.js` | **Partial** — the `real` mode is wired (`ws.listSessions` / `ws.getSession` via `RealConversations`), but the page still **defaults to the `dummy` toggle** over hardcoded `DATA`. |
+| **Email** | `pages/email/index.js` | **Partial** — `RecentlySentTable` renders hardcoded `DATA`; the compose/sender forms own local state with no page-level API read. |
+
+### Now wired (for reference)
+- **Overview** — hero (`tenant.botPreference`), stat tiles + Questions-per-day (`ws.getDailyUsage`), Deployed-readiness (`ws.getReadiness`), Setup checklist, traffic heatmap (`ws.getTraffic`).
+- **Knowledge** — Documents (`ws.listDocuments`, source tabs by real `origin`, editable bot-scope), readiness + Run check (`ws.getReadiness` / `runReadinessAudit`), Catalog, Website sync, Improvements.
+- **Install** — `ws.getInstallStatus` + snippets via `embedSnippet(slug, …)` + keys (`ws.listApiKeys` / `createApiKey` / `revokeApiKey`).
+- **Leads** — `ws.listLeads` / `updateLeadStatus`, drawer AI summary, Zoho row (`ws.getCrmStatus`), alert recipients (`ws.getNotifications`). _(A `// TEMP` dummy-lead fallback is in place for drawer checking — remove before shipping.)_
+- **Tickets** — `ws.listTickets` (Unanswered = open · Asked-for-a-person = human_request) + `ws.answerTicket`, escalation config.
+- **Usage** — `ws.getUsage` + `ws.getDailyUsage` (full parity with the dashboard).
 
 ---
 

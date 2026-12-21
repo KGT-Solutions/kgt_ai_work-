@@ -26,14 +26,16 @@ from a code audit of each page + its `components/orb/*` children (which
 | | Count |
 |---|:---:|
 | **Total Orb pages** | 13 |
-| ✅ **Completed** (all three done) | **4** |
-| 🟡 **Pending** (one or more missing) | **9** |
+| ✅ **Completed** (all three done) | **8** |
+| 🟡 **Pending** (one or more missing) | **5** |
 
-**Pending because of API (mock/partial data):** 9 of 13 pages.
-- **Partial API** (some cards/tabs real): 7 pages — Knowledge, Install, Conversations, Email, **Tickets**, **Overview**, **Leads**.
-- **Full mock** (no API at all): 2 pages — Actions, Usage.
+**Pending because of API (mock/partial data):** 3 of 13 pages.
+- **Partial API** (some cards/tabs real): 2 pages — Conversations, Email.
+- **Full mock** (no API at all): 1 page — Actions.
 
-**Pending because of mobile:** 2 pages (Overview, Knowledge = in progress). *(Leads + Usage mobile done 2026-12-14.)*
+**Pending because of mobile only (API now ✅):** 2 pages — Overview, Knowledge.
+
+_Last updated 2026-12-21 after the Leads / Tickets / Knowledge / Overview / Install wiring pass._
 
 ---
 
@@ -49,31 +51,27 @@ from a code audit of each page + its `components/orb/*` children (which
 
 | Page | Route | Desktop | Mobile | Real API | Status |
 |------|-------|:-------:|:------:|:--------:|:------:|
-| Overview | `/overview` | ✅ | 🟡 | 🟡 partial | 🟡 **Pending** |
-| Knowledge | `/knowledge` | ✅ | 🟡 | 🟡 partial | 🟡 **Pending** |
+| Overview | `/overview` | ✅ | 🟡 | ✅ | 🟡 **Pending** (mobile) |
+| Knowledge | `/knowledge` | ✅ | 🟡 | ✅ | 🟡 **Pending** (mobile) |
 | Actions | `/actions` | ✅ | ✅ | ⬜ mock | 🟡 **Pending** |
 | Test Orb | `/testorb` | ✅ | ✅ | ✅ | ✅ **Completed** |
-| Install | `/install` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
+| Install | `/install` | ✅ | ✅ | ✅ | ✅ **Completed** |
 | Conversations | `/conversations` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
-| Tickets | `/tickets` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
-| Leads | `/leads` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
-| Usage | `/usage` | ✅ | ✅ | ⬜ mock | 🟡 **Pending** |
+| Tickets | `/tickets` | ✅ | ✅ | ✅ | ✅ **Completed** |
+| Leads | `/leads` | ✅ | ✅ | ✅ | ✅ **Completed** |
+| Usage | `/usage` | ✅ | ✅ | ✅ | ✅ **Completed** |
 | Email | `/email` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
 
 ---
 
 ## Pending pages — what's left per page
 
-| Page | Mobile | API (what's mock) |
+| Page | Mobile | API (what's left) |
 |------|--------|-------------------|
-| **Overview** | 🟡 reflow pass in progress | **Partial** — Sprint 1 renders **two cards only** (rest commented out per `ORB_INTEGRATION_DECISIONS.md`). "When visitors talk to Orb" uses real `ws.getTraffic()`; "Questions per day" (`PatientEnquiriesCard`) still mock `DATA.enquiries`. |
-| **Knowledge** | 🟡 in progress | **Partial** — table `ws.listDocuments()` + readiness `ws.getReadiness()` are real; `AddKnowledgeCard` / some drawer bits still placeholder. |
+| **Overview** | 🟡 reflow pass in progress | **API done.** Hero (`tenant.botPreference` + live pill), 4 stat tiles, Deployed-readiness (`ws.getReadiness`), Setup checklist, Questions-per-day (`ws.getDailyUsage`) and the traffic heatmap (`ws.getTraffic`) are all real. Only API-blocked / by-design items remain: footer plan-usage (no endpoint), branch filter (no multi-branch data), readiness is read-only. |
+| **Knowledge** | 🟡 in progress | **API done.** 4 tabs wired: Documents (`ws.listDocuments`, source tabs by real `origin`, editable bot-scope, delete), readiness with "Run training check" (`ws.getReadiness` / `ws.runReadinessAudit`), Product catalog (CSV + XLSX import + CRUD), Website sync (`ws.getCrawlSource` / `syncCrawlSource` / `listCrawlRuns`), Improvements (`ws.listImprovements`). Remaining: category filter (vs source tabs) and "Outdated" badge (no API signal). |
 | **Actions** | ✅ | **Full mock** — hardcoded `DATA` (templates, integrations, actions). Toggles are local state only; no API. |
-| **Install** | ✅ | **Partial** — `KeysCard` wired to `ws.createApiKey()` / `ws.revokeApiKey()`; `InstallStatusCard` + `SnippetsCard` are mock. |
-| **Conversations** | ✅ (dummy mode) | **Partial** — `real` mode uses `ws.listSessions()` / `ws.getSession()` (`RealConversations`); default `dummy` mode renders hardcoded `DATA`. Mobile pass covered the dummy mode only. |
-| **Tickets** | ✅ | **Partial** — "Asked for a person" tab uses real `ws.listTickets()` + answer composer `ws.answerTicket()`; `demoTickets` is a preview fallback only when the API returns none. "Unanswered" tab still mock `DATA.unanswered`. |
-| **Leads** | ✅ done | **Partial** — the **list** is real: `ws.listLeads({ status })` with New/Contacted status filter and All / From chat / Consultancy-form tabs (trimmed to what the backend has; booking/branch/date-range dropped). The **detail drawer** still renders mock `DATA.leadDetail` — wire with `ws.getSession()` + `ws.updateLeadStatus()` next. |
-| **Usage** | ✅ done | **Full mock** — hardcoded `DATA` (figures, spend chart, by-day table). No API. *(only API blocker left)* |
+| **Conversations** | ✅ (dummy mode) | **Partial** — `real` mode uses `ws.listSessions()` / `ws.getSession()` (`RealConversations`); the page still **defaults to the `dummy` toggle** over hardcoded `DATA`. Flip the default to real to finish. |
 | **Email** | ✅ | **Partial** — `RecentlySentTable` uses hardcoded `DATA`; `EmailsCard` / `SenderCard` own their form state, no page-level API read. |
 
 ---
@@ -83,6 +81,12 @@ from a code audit of each page + its `components/orb/*` children (which
 2. `/orb-forgot-password` — `api.requestPasswordReset()`, `api.resetPassword()`
 3. `/orb-register` — `sendSignupOtp()`, `completeRegistration()` via onboarding hooks
 4. `/testorb` — `ws.getFaqs()`, `ws.getReadiness()`, `ws.listDocuments()`, `ws.chat()`
+5. `/install` — `ws.getInstallStatus()`, snippets via `embedSnippet(slug, …)`, keys via `ws.listApiKeys()` / `createApiKey()` / `revokeApiKey()`
+6. `/tickets` — `ws.listTickets()` (Unanswered = open, Asked-for-a-person = human_request) + `ws.answerTicket()`, escalation `ws.getEscalation()` / `saveEscalation()`
+7. `/leads` — `ws.listLeads()`, `ws.updateLeadStatus()`, drawer summary + `ws.getCrmStatus()`, alert recipients `ws.getNotifications()` / `updateNotifications()`
+8. `/usage` — `ws.getUsage()`, `ws.getDailyUsage()`
+
+> Note: `/leads` carries a `// TEMP` dummy-lead fallback for drawer checking — remove before shipping.
 
 ---
 
