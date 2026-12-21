@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import Head from 'next/head';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import {
   KnowledgeReadinessCard, AddKnowledgeCard, KnowledgeTable, KnowledgeRowMenu,
@@ -11,7 +11,7 @@ import { Toast, Segmented } from '../../components/orb';
 import { useDocuments, QK } from '../../components/orb/queries';
 import { clientWorkspace } from '../../lib/api';
 import { categoryLabel } from '../../lib/documentCategories';
-import { botScopeLabel } from '../../lib/botScopes';
+import { botScopeLabel, DEFAULT_BOT_SCOPE } from '../../lib/botScopes';
 
 // Knowledge page. The table ("Knowledge Orb can use") is wired to the real
 // workspace API (ws.listDocuments); the readiness and add cards are still mock.
@@ -26,43 +26,39 @@ const readinessLevel = (score) =>
   score >= 80 ? { label: 'Ready', tone: 'tint' }
     : score >= 50 ? { label: 'Moderate', tone: 'yellow' }
       : { label: 'Not ready', tone: 'yellow' };
+// Where a document came from (TenantDocument.origin) — the real source, same as
+// the dashboard's source filter. Falls back to 'website' for a legacy doc that
+// only has a sourceUrl; null = added before source tracking ("Not labelled").
+const originOf = (d) => d.origin || (d.sourceUrl ? 'website' : null);
+const originSub = (d) => {
+  switch (originOf(d)) {
+    case 'website': return d.sourceUrl || 'Website page';
+    case 'file': return d.sourceFile || 'Uploaded file';
+    case 'written': return 'Written entry';
+    case 'catalog': return 'Product catalog';
+    default: return 'Not labelled';
+  }
+};
+
 // Map one API document → a table row.
 const toRow = (d) => ({
   id: d.id,
   title: d.title,
-  sub: d.sourceUrl || 'Written entry',
+  sub: originSub(d),
+  origin: originOf(d),
   categoryId: d.category, // raw enum, for the edit form
   category: { label: categoryLabel(d.category), tone: CAT_TONE[d.category] || 'neutral' },
-  // "Used by" = bot scope; shown only when it's not the default AUTO (like the legacy list).
+  // "Used by" = bot scope; the label shows only when it's not the default AUTO,
+  // but the raw value is carried so the Edit drawer can prefill it.
+  botScope: d.botScope || DEFAULT_BOT_SCOPE,
   usedBy: d.botScope && d.botScope !== 'AUTO' ? `${botScopeLabel(d.botScope)} bot${d.botScope === 'BOTH' ? 's' : ''}` : null,
   chars: (d.content?.length || 0).toLocaleString(),
   added: fmtDate(d.createdAt),
-  content: d.content || '',
-  hasUrl: !!d.sourceUrl
+  content: d.content || ''
 });
 
 const DATA = {
-  addNote: 'FAQ is read first for patient questions. Policies & pricing is trusted for money and refunds.',
-  table: {
-    subtitle: '57 entries · 18,940 characters',
-    tabs: [
-      { key: 'all', label: 'All', count: 57 },
-      { key: 'website', label: 'Website pages', count: 42 },
-      { key: 'files', label: 'Files', count: 6 },
-      { key: 'written', label: 'Written', count: 9 }
-    ],
-    footerNote: 'Showing 8 of 57 · outdated first, then newest',
-    entries: [
-      { id: 1, kind: 'file', title: 'Fees and packages', sub: 'PDF, 2 pages · prices last changed 82 days ago', category: { label: 'Policies & pricing' }, chars: '1,240', added: '6 Oct', status: { label: 'Outdated', tone: 'yellow' } },
-      { id: 2, kind: 'written', title: 'First consultation: what to bring', sub: 'Written entry', category: { label: 'FAQ' }, chars: '540', added: '2 Nov' },
-      { id: 3, kind: 'website', title: 'Success rates', sub: 'sanvifertility.in/success-rates', category: { label: 'Company overview' }, chars: '760', added: '2 Nov' },
-      { id: 4, kind: 'website', title: 'Egg freezing', sub: 'sanvifertility.in/egg-freezing', category: { label: 'Company overview' }, chars: '980', added: '21 Oct' },
-      { id: 5, kind: 'file', title: 'Patient consent and refunds', sub: 'PDF, 4 pages', category: { label: 'Policies & pricing' }, chars: '1,630', added: '21 Oct' },
-      { id: 6, kind: 'website', title: 'IVF treatment', sub: 'sanvifertility.in/ivf', category: { label: 'Company overview' }, chars: '1,420', added: '6 Oct' },
-      { id: 7, kind: 'written', title: 'Doctors and branches', sub: 'Written entry', category: { label: 'Company overview' }, chars: '2,150', added: '6 Oct' },
-      { id: 8, kind: 'written', title: 'Fertility tests FAQ', sub: 'Written entry', category: { label: 'FAQ' }, chars: '700', added: '6 Oct' }
-    ]
-  }
+  addNote: 'FAQ is read first for patient questions. Policies & pricing is trusted for money and refunds.'
 };
 
 const SECTIONS = [
@@ -100,6 +96,15 @@ export default function KnowledgePage() {
     queryFn: () => ws.getReadiness(),
     refetchInterval: (query) => (query.state.data?.running ? 5000 : false)
   });
+  // Run a (new) training check — an AI call, billed to the tenant, run only on
+  // demand. Refreshes the saved report on success.
+  const runAudit = useMutation({
+    mutationFn: () => ws.runReadinessAudit(),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['orb-readiness'] }),
+    onError: (e) => setToast({ message: e.message || 'Could not run the training check.' })
+  });
+  const auditRunning = runAudit.isPending || runAudit.isLoading || !!readiness?.running;
+
   const report = readiness?.report || null;
   const botReport = report?.bots?.[readinessBot] || null;
   const gapList = (botReport?.criticalGaps || []).map((g) => ({ title: g, actionLabel: 'Add' }));
@@ -117,18 +122,23 @@ export default function KnowledgePage() {
         : 'Not checked yet';
 
   const rows = docs.map(toRow);
-  const nonWebsite = rows.filter((r) => !r.hasUrl).length;
-  // Website is derivable (sourceUrl); Files vs Written can't be told apart from
-  // the data, so both tabs show the non-website set (mock) and share an icon.
+  // Source filter by the real `origin` (like the dashboard): Website / Files /
+  // Written / Product catalog, plus "Not labelled" for pre-tracking docs. The
+  // catalog + unlabelled tabs appear only while such docs exist.
+  const countOrigin = (o) => rows.filter((r) => r.origin === o).length;
+  const catalogCount = countOrigin('catalog');
+  const unlabelledCount = rows.filter((r) => r.origin == null).length;
   const tabs = [
     { key: 'all', label: 'All', count: rows.length },
-    { key: 'website', label: 'Website pages', count: rows.filter((r) => r.hasUrl).length },
-    { key: 'files', label: 'Files', count: nonWebsite },
-    { key: 'written', label: 'Written', count: nonWebsite }
+    { key: 'website', label: 'Website pages', count: countOrigin('website') },
+    { key: 'file', label: 'Files', count: countOrigin('file') },
+    { key: 'written', label: 'Written', count: countOrigin('written') },
+    ...(catalogCount ? [{ key: 'catalog', label: 'Product catalog', count: catalogCount }] : []),
+    ...(unlabelledCount ? [{ key: 'unknown', label: 'Not labelled', count: unlabelledCount }] : [])
   ];
   const q = search.trim().toLowerCase();
   const visible = rows
-    .filter((r) => (tab === 'all' ? true : tab === 'website' ? r.hasUrl : !r.hasUrl))
+    .filter((r) => (tab === 'all' ? true : tab === 'unknown' ? r.origin == null : r.origin === tab))
     .filter((r) => !q || r.title.toLowerCase().includes(q) || r.content.toLowerCase().includes(q));
   const totalChars = docs.reduce((s, d) => s + (d.content?.length || 0), 0);
   const tableSubtitle = `${rows.length} entries · ${totalChars.toLocaleString()} characters`;
@@ -176,6 +186,10 @@ export default function KnowledgePage() {
                   onBot={setReadinessBot}
                   bots={botOptions}
                   onFix={() => setDrawer('write')}
+                  onRunCheck={() => runAudit.mutate()}
+                  running={auditRunning}
+                  hasReport={!!report}
+                  stale={!!readiness?.stale}
                 />
                 <AddKnowledgeCard note={DATA.addNote} onPick={setDrawer} />
               </div>

@@ -3,13 +3,15 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Drawer, Field, Input, Textarea, Select, Button } from '..';
 import { QK } from '../queries';
 import { DOC_CATEGORIES, DEFAULT_CATEGORY } from '../../../lib/documentCategories';
+import { BOT_SCOPES, DEFAULT_BOT_SCOPE } from '../../../lib/botScopes';
 import { clientWorkspace } from '../../../lib/api';
 
 // Write an entry — a single-step form wired to the real API. Category options
 // are the DocumentCategory enum (CORE_OVERVIEW / FAQ / CUSTOM_POLICY) so no
-// mapping is needed. Save creates the document and refreshes the table +
-// readiness card.
+// mapping is needed. "Used by" is the document's bot scope (AUTO/BOTH/SUPPORT/
+// SALES). Save creates/updates the document and refreshes the table + readiness.
 const CATEGORY_OPTIONS = DOC_CATEGORIES.map((c) => ({ value: c.id, label: c.short }));
+const SCOPE_OPTIONS = BOT_SCOPES.map((s) => ({ value: s.id, label: s.label }));
 
 export default function WriteEntryDrawer({ open, onClose, entry }) {
   const qc = useQueryClient();
@@ -17,6 +19,7 @@ export default function WriteEntryDrawer({ open, onClose, entry }) {
   const editing = Boolean(entry?.id); // 2B.10 — opened from ⋯ › Edit
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
+  const [botScope, setBotScope] = useState(DEFAULT_BOT_SCOPE);
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -26,6 +29,7 @@ export default function WriteEntryDrawer({ open, onClose, entry }) {
     if (open) {
       setTitle(entry?.title || '');
       setCategory(entry?.categoryId || DEFAULT_CATEGORY);
+      setBotScope(entry?.botScope || DEFAULT_BOT_SCOPE);
       setText(entry?.content || '');
       setSaving(false); setError('');
     }
@@ -37,8 +41,8 @@ export default function WriteEntryDrawer({ open, onClose, entry }) {
     setSaving(true);
     setError('');
     try {
-      if (editing) await ws.updateDocument(entry.id, { title: title.trim(), content: text, category });
-      else await ws.createDocument({ title: title.trim(), content: text, category });
+      if (editing) await ws.updateDocument(entry.id, { title: title.trim(), content: text, category, botScope });
+      else await ws.createDocument({ title: title.trim(), content: text, category, botScope });
       qc.invalidateQueries({ queryKey: QK.documents });
       qc.invalidateQueries({ queryKey: ['orb-readiness'] });
       onClose?.();
@@ -67,6 +71,9 @@ export default function WriteEntryDrawer({ open, onClose, entry }) {
         </Field>
         <Field label="Category" helper="FAQ is read first for patient questions.">
           <Select fullWidth size="md" value={category} onChange={(e) => setCategory(e.target.value)} options={CATEGORY_OPTIONS} ariaLabel="Category" />
+        </Field>
+        <Field label="Used by" helper="Which bot answers from this. Auto routes each section to the bot it fits.">
+          <Select fullWidth size="md" value={botScope} onChange={(e) => setBotScope(e.target.value)} options={SCOPE_OPTIONS} ariaLabel="Used by" />
         </Field>
         <Field label="Text" helper={`Start a line with ## to split long text into sections. ${text.length} characters`}>
           <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={8} placeholder={'## Sunday hours\nKharadi: 9 am to 1 pm, consultations by appointment.'} />

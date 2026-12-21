@@ -8,10 +8,14 @@ import { useDocuments, useApiKeys } from '../queries';
 // (Overview.js): the tenant is active, there's at least one document, and at
 // least one un-revoked API key. Light-theme translation of the dashboard hero.
 
+// Title follows the tenant's deployed bots (tenant.botPreference).
+const TITLE = { support: 'Support bot', sales: 'Sales bot', both: 'Support & Sales bots' };
+
 export default function IdentityHeroCard() {
   const { tenant } = useSession();
   const { data: docs } = useDocuments();
   const { data: keys } = useApiKeys();
+  const title = TITLE[tenant.botPreference] || TITLE.both;
 
   const ready = docs != null && keys != null;
   const liveKeys = (keys || []).filter((k) => !k.revokedAt);
@@ -24,7 +28,7 @@ export default function IdentityHeroCard() {
           <OrbMark size={44} />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="orb-card-title text-orb-ink">Support &amp; Sales bots</h2>
+              <h2 className="orb-card-title text-orb-ink">{title}</h2>
               {ready && (
                 <Pill tone={live ? 'tint' : 'neutral'}>{live ? 'Live' : 'Setup incomplete'}</Pill>
               )}

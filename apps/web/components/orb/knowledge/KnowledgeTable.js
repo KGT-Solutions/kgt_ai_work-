@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { Card, Pill, Button, Chip, Input, MobileIcon, cx } from '..';
-import { IconFile, IconSearch, IconChevronRight } from '../icons';
+import { IconFile, IconSearch, IconChevronRight, IconGlobe, IconPen, IconGrid } from '../icons';
+
+// Leading row icon by document origin (same split as the source tabs).
+const ORIGIN_ICON = { website: IconGlobe, file: IconFile, written: IconPen, catalog: IconGrid };
 
 // "Knowledge Orb can use" — tabs + search, then the entries.
 //   • desktop: a table; a row expands inline to show its content.
@@ -66,11 +69,12 @@ export default function KnowledgeTable({
           <ul className="divide-y divide-orb-hairline">
             {entries.map((e) => {
               const open = expanded === e.id;
+              const RowIcon = ORIGIN_ICON[e.origin] || IconFile;
               return (
                 <li key={e.id}>
                   {/* Mobile row — stacked; ⋯ opens the row sheet */}
                   <div className="flex items-start gap-3 px-4 py-3 lg:hidden">
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-orb-subtle text-orb-ink"><IconFile size={16} /></span>
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-orb-subtle text-orb-ink"><RowIcon size={16} /></span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate orb-body-strong text-orb-ink">{e.title}</p>
                       <p className="truncate orb-small text-orb-secondary">{e.sub}</p>
@@ -96,7 +100,7 @@ export default function KnowledgeTable({
                     className="hidden w-full grid-cols-[1fr_200px_110px_80px_32px] items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-orb-subtle/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orb-ink lg:grid"
                   >
                     <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-orb-subtle text-orb-ink"><IconFile size={16} /></span>
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-orb-subtle text-orb-ink"><RowIcon size={16} /></span>
                       <div className="min-w-0">
                         <p className="truncate orb-body-strong text-orb-ink">{e.title}</p>
                         <p className="truncate orb-small text-orb-secondary">{e.sub}</p>

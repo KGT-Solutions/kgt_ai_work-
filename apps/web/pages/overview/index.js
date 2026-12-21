@@ -15,7 +15,6 @@ import UserEnquiriesCard from '../../components/orb/overview/UserEnquiriesCard';
 // header/footer strings that aren't API-backed yet.
 
 const DATA = {
-  live: 'Live · widget seen 4 min ago',
   // One filter, two options — controls the day range for the tiles + both charts.
   rangeOptions: [
     { value: '7d', label: '7 days' },
@@ -47,7 +46,6 @@ export default function OverviewPage() {
           reporting). Desktop: the two-column rows, unchanged. */}
       <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 lg:gap-7">
           <OverviewHeader
-            live={DATA.live}
             rangeValue={range} rangeOptions={DATA.rangeOptions} onRangeChange={(e) => setRange(e.target.value)}
             branchValue={branch} branchOptions={DATA.branchOptions} onBranchChange={(e) => setBranch(e.target.value)}
           />

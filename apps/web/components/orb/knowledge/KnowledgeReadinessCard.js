@@ -1,4 +1,4 @@
-import { Card, CardExpandButton, Pill, Button, Select, Segmented } from '..';
+import { Card, CardExpandButton, Pill, Button, Select, Segmented, cx } from '..';
 import { OrbGauge } from '../charts';
 
 // Which bot the readiness is shown for. Support and Sales train on their own
@@ -15,8 +15,10 @@ const DEFAULT_BOTS = [
 //        bot/onBot/bots — the small bot switcher shown top-right.
 export default function KnowledgeReadinessCard({
   score, max = 100, marker, status, checkedAt, gapsNote, gaps = [],
-  bot, onBot, bots = DEFAULT_BOTS, onExpand, onFix
+  bot, onBot, bots = DEFAULT_BOTS, onExpand, onFix,
+  onRunCheck, running = false, hasReport = false, stale = false
 }) {
+  const runLabel = running ? 'Checking…' : !hasReport ? 'Run training check' : stale ? 'Check again' : 'Run again';
   const headerRight = (
     <>
       {bots.length > 0 && (
@@ -41,6 +43,17 @@ export default function KnowledgeReadinessCard({
           <div className="flex flex-wrap items-center gap-3">
             {status && <Pill tone={status.tone || 'tint'}>{status.label}</Pill>}
             <span className="orb-small text-orb-secondary">{checkedAt}</span>
+            {onRunCheck && (
+              <Button
+                size="sm"
+                variant={hasReport ? 'secondary' : 'primary'}
+                disabled={running}
+                className={cx('ml-auto', running && 'opacity-45')}
+                onClick={onRunCheck}
+              >
+                {runLabel}
+              </Button>
+            )}
           </div>
           <p className="mt-4 orb-body-strong text-orb-ink">{gapsNote}</p>
           <ul className="mt-1 divide-y divide-orb-hairline">

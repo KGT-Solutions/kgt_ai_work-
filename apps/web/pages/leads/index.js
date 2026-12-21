@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import Head from 'next/head';
+import { useRouter } from 'next/router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { clientWorkspace } from '../../lib/api';
 import { Chip, Select, IconLock } from '../../components/orb';
-import { LeadsTable, LeadDrawer } from '../../components/orb/leads';
+import { LeadsTable, LeadDrawer, AlertRecipients } from '../../components/orb/leads';
 
 // Leads & bookings page. The list is real (ws.listLeads → sales-bot captures:
 // emails left in chat + "Book consultancy" form submissions). The backend only
@@ -58,24 +59,29 @@ const toRow = (l) => {
   };
 };
 
-// Drawer content — still mock (wired in a later phase).
-const DATA = {
-  leadDetail: {
-    name: 'Ananya R.', status: 'booked', statusPill: { label: 'Booked', tone: 'blue' },
-    subtitle: 'Booked a first consultation · Tue 3 Nov, 10:42 pm · Hinglish',
-    contact: { phone: '+91 98765 43210', email: 'Not given', language: 'Hinglish' },
-    booking: { branch: 'Kharadi', dayTime: 'Thu 5 Nov, 10 am', confirmation: 'Front desk calls within 2 hours' },
-    summaryMeta: 'written 2 min after the chat ended',
-    summary: 'Asked what one IVF cycle costs and whether Star Health covers it. Orb gave the price from Fees and packages. Insurance isn’t in your knowledge, so a ticket was made. Booked a first consultation at Kharadi for Thu 5 Nov, 10 am.',
-    whereWent: [{ label: 'Zoho CRM', value: 'Lead added · Tue 3 Nov, 10:47 pm', action: 'Open in Zoho' }, { label: 'Branch calendar', value: 'Slot booked' }, { label: 'Recap email', value: 'Not sent · no email given' }],
-    fromChat: [{ label: 'Conversation', value: 'Tue 3 Nov, 10:42 pm · 7 min', action: 'Open' }, { label: 'Ticket', value: 'Insurance and TPA cover', action: 'Open' }]
+// TEMP — dummy leads to exercise the drawer when the API returns nothing. Shape
+// matches ws.listLeads rows (LEAD_FIELDS). Remove once real leads exist.
+const DUMMY_LEADS = [
+  {
+    id: 'dummy-1', source: 'chat', status: 'NEW', name: 'Ananya R.',
+    phone: '+91 98765 43210', email: 'ananya@example.com',
+    summaryStatus: 'ready', sessionId: 'dummy-session-1',
+    chatSummary: 'Intent: Pricing and language support\nKey questions: Pricing for the annual plan, whether it supports Hindi.\nOutcome: Shared email, asked for a callback this week.\nFollow-up actions: Book a demo and confirm multilingual support.',
+    createdAt: new Date(Date.now() - 2 * 3600e3).toISOString()
+  },
+  {
+    id: 'dummy-2', source: 'consultancy_form', status: 'CONTACTED', name: 'Rahul M.',
+    phone: '+91 91234 56780', email: 'rahul@example.com', message: 'Book a consultation for egg freezing',
+    summaryStatus: 'ready', sessionId: null, chatSummary: null,
+    createdAt: new Date(Date.now() - 26 * 3600e3).toISOString()
   }
-};
+];
 
 export default function LeadsPage() {
   const [tab, setTab] = useState('all'); // 'all' | 'chat' | 'form' — client-side on `source`
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'NEW' | 'CONTACTED' — server-side
-  const [open, setOpen] = useState(false);
+  const [openLead, setOpenLead] = useState(null); // the raw lead whose drawer is open
+  const router = useRouter();
 
   const ws = useMemo(() => clientWorkspace(), []);
   const { data, isLoading, error } = useQuery({
@@ -83,7 +89,8 @@ export default function LeadsPage() {
     queryFn: () => ws.listLeads({ status: statusFilter })
   });
   const counts = data?.counts;
-  const apiLeads = data?.leads || [];
+  // TEMP: fall back to DUMMY_LEADS when the API has none, so the drawer can be checked.
+  const apiLeads = data?.leads?.length ? data.leads : DUMMY_LEADS;
 
   // Tabs filter by `source` client-side (the API has no source param); counts
   // are the tenant's unfiltered totals, for the chip labels.
@@ -117,6 +124,8 @@ export default function LeadsPage() {
             </div>
           </div>
 
+          <AlertRecipients />
+
           {/* Mobile status filter — on desktop it lives inside the table header */}
           <div className="lg:hidden">
             <Select ariaLabel="Status" value={statusFilter} options={STATUS_OPTIONS} onChange={(e) => setStatusFilter(e.target.value)} />
@@ -134,7 +143,7 @@ export default function LeadsPage() {
             onStatus={(e) => setStatusFilter(e.target.value)}
             leads={rows}
             footerNote={footerNote}
-            onOpen={() => setOpen(true)}
+            onOpen={(row) => setOpenLead(apiLeads.find((l) => l.id === row.id) || null)}
           />
 
           <div className="flex items-center gap-2 px-1">
@@ -143,7 +152,12 @@ export default function LeadsPage() {
           </div>
       </div>
 
-      <LeadDrawer open={open} onClose={() => setOpen(false)} lead={DATA.leadDetail} />
+      <LeadDrawer
+        open={!!openLead}
+        onClose={() => setOpenLead(null)}
+        lead={openLead}
+        onOpenConversation={() => router.push('/conversations')}
+      />
     </>
   );
 }
