@@ -36,23 +36,25 @@ const RETURN_PARAMS = { crm: QK.crm, hubspot: QK.hubspot, sheets: QK.sheets };
 function summarise(id, q) {
   if (q.isLoading || !q.data) return { label: '…', tone: 'neutral' };
   const d = q.data;
+  // Brand palette carries the state: Vivid Blue = live/connected, Electric
+  // Yellow = "needs you" (connected but paused), neutral = not set up.
   switch (id) {
     case 'crm':
     case 'hubspot':
-      if (d.connected) return { label: 'Connected', tone: 'tint' };
+      if (d.connected) return { label: 'Connected', tone: 'blue' };
       if (id === 'hubspot' && d.blockedBy) return { label: 'Zoho in use', tone: 'neutral' };
       if (!d.configured) return { label: 'Not available', tone: 'neutral' };
       return { label: 'Not connected', tone: 'neutral' };
     case 'helpdesk':
       if (!d.connected) return { label: 'Not connected', tone: 'neutral' };
-      return d.isEnabled ? { label: 'Active', tone: 'tint' } : { label: 'Paused', tone: 'outline' };
+      return d.isEnabled ? { label: 'Active', tone: 'blue' } : { label: 'Paused', tone: 'yellow' };
     case 'sheets':
       if (!d.connected) return { label: 'Not connected', tone: 'neutral' };
-      return d.enabled ? { label: 'Syncing', tone: 'tint' } : { label: 'Connected', tone: 'tint' };
+      return d.enabled ? { label: 'Syncing', tone: 'blue' } : { label: 'Connected', tone: 'blue' };
     case 'webhooks': {
       const active = (d.webhooks || []).filter((h) => h.enabled).length;
       if (!d.webhooks?.length) return { label: 'None yet', tone: 'neutral' };
-      return { label: `${active} active`, tone: active ? 'tint' : 'outline' };
+      return { label: `${active} active`, tone: active ? 'blue' : 'yellow' };
     }
     default:
       return { label: '', tone: 'neutral' };
@@ -96,6 +98,10 @@ export default function IntegrationsDirectory() {
     webhooks: useWebhooks()
   };
 
+  // How many integrations are live (blue-toned) — drives the brand summary badge.
+  const ALL_IDS = ['crm', 'hubspot', 'helpdesk', 'sheets', 'webhooks'];
+  const liveCount = ALL_IDS.filter((id) => summarise(id, queries[id]).tone === 'blue').length;
+
   // OAuth callbacks return to /integrations?<provider>=connected|error. Open the
   // matching drawer, refresh its status, toast the outcome, then strip the query.
   useEffect(() => {
@@ -123,6 +129,14 @@ export default function IntegrationsDirectory() {
   return (
     <>
       <div className="flex flex-col gap-6 lg:gap-7">
+        <div className="flex items-center gap-2">
+          {liveCount > 0 ? (
+            <span className="inline-flex h-[22px] items-center rounded-[6px] bg-orb-blue px-2 orb-small-medium text-orb-white">{liveCount} live</span>
+          ) : (
+            <span className="inline-flex h-[22px] items-center rounded-[6px] bg-orb-subtle px-2 orb-small-medium text-orb-secondary">Nothing connected yet</span>
+          )}
+          <span className="orb-small text-orb-tertiary">of {ALL_IDS.length} integrations</span>
+        </div>
         {GROUPS.map((g) => (
           <div key={g.label}>
             <div className="mb-2 flex items-baseline gap-2 px-1">
