@@ -49,7 +49,7 @@ before(() => {
     const hit = (where.email && where.email === user.email) || (where.id && where.id === user.id);
     return hit ? { ...user, tenant: TENANT } : null;
   };
-  prisma.tenantUser.update = async ({ data }) => Object.assign(user, data);
+  prisma.tenantUser.update = async ({ data }) => ({ ...Object.assign(user, data), tenant: TENANT });
   prisma.passwordResetCode.create = async ({ data }) => {
     const row = { id: `c${codes.length + 1}`, attempts: 0, usedAt: null, createdAt: new Date(), ...data };
     codes.push(row);
@@ -113,7 +113,7 @@ describe('forgot password -> reset with the code', () => {
 
     const requested = await forgot(` ${user.email.toUpperCase()} `);
     assert.equal(requested.status, 200);
-    assert.deepEqual(requested.body, { ok: true, email: user.email, expiresInSeconds: 600, resendInSeconds: 60 });
+    assert.deepEqual(requested.body, { ok: true, email: user.email, expiresInSeconds: 600, resendInSeconds: 60, attemptsLeft: 5 });
     assert.equal(sent.length, 1);
     const code = codeFromMail();
     assert.match(code, /^\d{6}$/);
@@ -122,7 +122,15 @@ describe('forgot password -> reset with the code', () => {
     assert.ok(codes[0].expiresAt - Date.now() <= 10 * 60 * 1000 && codes[0].expiresAt - Date.now() > 9 * 60 * 1000, 'expires in 10 minutes');
 
     const done = await reset(code);
-    assert.deepEqual([done.status, done.body], [200, { ok: true }]);
+    // The reset signs the user in, with the same body as login.
+    assert.equal(done.status, 200);
+    assert.equal(done.body.ok, true);
+    assert.equal(done.body.signedIn, true);
+    assert.deepEqual(done.body.user, { id: user.id, email: user.email, name: user.name });
+    assert.equal(done.body.tenant.id, TENANT.id);
+    assert.equal(typeof done.body.token, 'string');
+    const fresh = await fetch(`${base}/client/me`, { headers: { authorization: `Bearer ${done.body.token}` } });
+    assert.equal(fresh.status, 200, 'the session from the reset is valid');
     assert.ok(verifyPassword(NEW_PASSWORD, user.passwordHash));
     assert.ok(!verifyPassword(OLD_PASSWORD, user.passwordHash));
     assert.ok(!user.passwordHash.includes(NEW_PASSWORD));

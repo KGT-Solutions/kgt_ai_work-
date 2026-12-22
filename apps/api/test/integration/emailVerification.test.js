@@ -65,7 +65,7 @@ const rejects = (promise, status, pattern) => assert.rejects(promise, (e) => e i
 describe('sending a code', () => {
   test('emails a 6-digit code from our sender; stores only its hash, with a 10-minute expiry', async () => {
     const r = await sendSignupOtp('  Ana@Acme.TEST ');
-    assert.deepEqual(r, { ok: true, email: 'ana@acme.test', expiresInSeconds: 600, resendInSeconds: 60 });
+    assert.deepEqual(r, { ok: true, email: 'ana@acme.test', expiresInSeconds: 600, resendInSeconds: 60, attemptsLeft: 5 });
     const mail = sendMailMock.mock.calls[0].arguments[0];
     const code = codeFromMail();
     assert.equal(mail.to, 'ana@acme.test');
