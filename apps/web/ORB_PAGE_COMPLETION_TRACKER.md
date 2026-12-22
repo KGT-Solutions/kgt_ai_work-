@@ -25,17 +25,17 @@ from a code audit of each page + its `components/orb/*` children (which
 
 | | Count |
 |---|:---:|
-| **Total Orb pages** | 13 |
-| ✅ **Completed** (all three done) | **8** |
+| **Total Orb pages** | 14 |
+| ✅ **Completed** (all three done) | **9** |
 | 🟡 **Pending** (one or more missing) | **5** |
 
-**Pending because of API (mock/partial data):** 3 of 13 pages.
+**Pending because of API (mock/partial data):** 3 of 14 pages.
 - **Partial API** (some cards/tabs real): 2 pages — Conversations, Email.
 - **Full mock** (no API at all): 1 page — Actions.
 
 **Pending because of mobile only (API now ✅):** 2 pages — Overview, Knowledge.
 
-_Last updated 2026-12-21 after the Leads / Tickets / Knowledge / Overview / Install wiring pass._
+_Last updated 2026-12-22: added `/integrations` (Orb translation of the dashboard Integrations page — Zoho CRM, HubSpot, Helpdesk, Google Sheets, Webhooks), fully wired to the same `ws.*` APIs._
 
 ---
 
@@ -61,6 +61,7 @@ _Last updated 2026-12-21 after the Leads / Tickets / Knowledge / Overview / Inst
 | Leads | `/leads` | ✅ | ✅ | ✅ | ✅ **Completed** |
 | Usage | `/usage` | ✅ | ✅ | ✅ | ✅ **Completed** |
 | Email | `/email` | ✅ | ✅ | 🟡 partial | 🟡 **Pending** |
+| Integrations | `/integrations` | ✅ | ✅ | ✅ | ✅ **Completed** |
 
 ---
 
@@ -85,6 +86,7 @@ _Last updated 2026-12-21 after the Leads / Tickets / Knowledge / Overview / Inst
 6. `/tickets` — `ws.listTickets()` (Unanswered = open, Asked-for-a-person = human_request) + `ws.answerTicket()`, escalation `ws.getEscalation()` / `saveEscalation()`
 7. `/leads` — `ws.listLeads()`, `ws.updateLeadStatus()`, drawer summary + `ws.getCrmStatus()`, alert recipients `ws.getNotifications()` / `updateNotifications()`
 8. `/usage` — `ws.getUsage()`, `ws.getDailyUsage()`
+9. `/integrations` — Zoho CRM (`ws.getCrmStatus` / `connectCrm` / `disconnectCrm`), HubSpot (`getHubspotStatus` / `connectHubspot` / `disconnectHubspot`), Helpdesk (`getHelpdesk` / `connectHelpdesk` / `disconnectHelpdesk` / `setHelpdeskEnabled`), Google Sheets (`getSheetsSync` / `connectSheets` / `disconnectSheets` / `saveSheetsSettings`), Webhooks (`listWebhooks` / `createWebhook` / `updateWebhook` / `testWebhook` / `rotateWebhookSecret` / `deleteWebhook` / `listWebhookDeliveries`)
 
 > Note: `/leads` carries a `// TEMP` dummy-lead fallback for drawer checking — remove before shipping.
 

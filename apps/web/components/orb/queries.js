@@ -17,7 +17,14 @@ export const QK = {
   crawlSource: ['orb-crawl-source'],
   crawlRuns: ['orb-crawl-runs'],
   usageDaily: (days) => ['orb-usage-daily', days],
-  traffic: (days, bot) => ['orb-traffic', days, bot || 'all']
+  traffic: (days, bot) => ['orb-traffic', days, bot || 'all'],
+  // Integrations — each provider's status/config read. QK.crm matches the
+  // ['orb-crm'] key the Leads drawer already reads, so they share one cache.
+  crm: ['orb-crm'],
+  hubspot: ['orb-hubspot'],
+  helpdesk: ['orb-helpdesk'],
+  sheets: ['orb-sheets'],
+  webhooks: ['orb-webhooks']
 };
 
 const browserTz = () => {
@@ -102,4 +109,28 @@ export function useCrawlSource() {
 export function useCrawlRuns() {
   const { ws } = useSession();
   return useQuery({ queryKey: QK.crawlRuns, queryFn: () => ws.listCrawlRuns(), select: (r) => r.runs || [] });
+}
+
+// Integrations status reads. The /integrations directory tiles and each
+// provider's drawer share these keys, so a connect/disconnect in the drawer
+// updates the tile instantly after an invalidate.
+export function useCrmStatus() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.crm, queryFn: () => ws.getCrmStatus() });
+}
+export function useHubspotStatus() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.hubspot, queryFn: () => ws.getHubspotStatus() });
+}
+export function useHelpdesk() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.helpdesk, queryFn: () => ws.getHelpdesk() });
+}
+export function useSheetsSync() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.sheets, queryFn: () => ws.getSheetsSync() });
+}
+export function useWebhooks() {
+  const { ws } = useSession();
+  return useQuery({ queryKey: QK.webhooks, queryFn: () => ws.listWebhooks() });
 }

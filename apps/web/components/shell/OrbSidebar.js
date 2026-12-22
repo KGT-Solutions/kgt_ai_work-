@@ -25,6 +25,8 @@ const NAV = [
     items: [
       { key: 'knowledge', label: 'Knowledge', icon: 'knowledge', pill: '1 outdated', href: '/knowledge' },
       { key: 'actions', label: 'Actions', icon: 'actions', href: '/actions' },
+      { key: 'branding', label: 'Branding', icon: 'branding', href: '/branding' },
+      { key: 'instructions', label: 'Instructions', icon: 'instructions', href: '/instructions' },
       { key: 'testorb', label: 'Test Orb', icon: 'testorb', href: '/testorb' }
     ]
   },
@@ -41,8 +43,9 @@ const NAV = [
   {
     label: 'Settings',
     items: [
-      { key: 'team', label: 'Team', icon: 'team' },
+      // { key: 'team', label: 'Team', icon: 'team' }, // hidden for now
       { key: 'email', label: 'Email', icon: 'email', href: '/email' },
+      { key: 'integrations', label: 'Integrations', icon: 'integrations', href: '/integrations' },
       { key: 'billing', label: 'Plan & billing', icon: 'billing' }
     ]
   }

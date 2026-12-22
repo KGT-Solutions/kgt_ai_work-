@@ -23,15 +23,20 @@ module.exports = {
         // existing pages are unaffected. Use `orb-*` only inside `.orb-theme`
         // subtrees and the parallel `components/orb/` primitives.
         orb: {
-          ink: '#202020',          // main text, primary buttons, markers
-          white: '#FFFFFF',        // cards, panels, inputs
-          yellow: '#F2F05C',       // "needs you" / current step. Dark text only
-          blue: '#5C5EF2',         // Booked pill, Orb accent. White text on it
-          'blue-tint': '#C6C7FA',  // Orb messages, Tint pills
+          // ── Core palette (Figma "Orb" file, node 69:116) ──────────────
+          // The five brand swatches, source of truth for the console theme:
+          //   Dark Grey #202020 · White #FFFFFF · Electric Yellow #F2F05C
+          //   Vivid Blue #5C5EF2 · Light Grey #DEDEDE
+          // Everything below the core five is a derived neutral/tint.
+          ink: '#202020',          // "Dark Grey" — main text, primary buttons, markers
+          white: '#FFFFFF',        // "White" — cards, panels, inputs
+          yellow: '#F2F05C',       // "Electric Yellow" — "needs you" / current step. Dark text only
+          blue: '#5C5EF2',         // "Vivid Blue" — Booked pill, Orb accent. White text on it
+          'blue-tint': '#C6C7FA',  // Orb messages, Tint pills (derived from Vivid Blue)
           base: '#EEEEEE',         // page background behind cards
           subtle: '#F6F6F6',       // notes, table headers, code boxes
           hairline: '#E8E8E8',     // card borders and dividers
-          'light-grey': '#DEDEDE', // visitor messages in chat only
+          'light-grey': '#DEDEDE', // "Light Grey" — visitor messages in chat
           stroke: '#909090',       // input/select/secondary-button/chip borders
           secondary: '#5C5C5C',    // descriptions, helper text, captions
           tertiary: '#767676'      // placeholders, timestamps (lightened per Gap 5)
