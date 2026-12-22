@@ -93,8 +93,40 @@ function sourcesText(sources) {
   }).join(' | ');
 }
 
+// File extension → document type, for uploads (see fileIngest.js DOC_EXTENSIONS).
+const FILE_TYPES = { '.pdf': 'pdf', '.docx': 'word', '.txt': 'text', '.md': 'text', '.markdown': 'text' };
+
+/**
+ * One display type per document, worked out from what is already stored:
+ * website | pdf | word | text | file | written | catalog | other.
+ * 'file' is an upload whose extension isn't recognised; 'other' is an older
+ * document saved before origins were recorded and with no URL.
+ * @param {{ origin?: string|null, sourceFile?: string|null, sourceUrl?: string|null }} doc
+ * @returns {string}
+ */
+function docType(doc) {
+  const origin = doc?.origin || (doc?.sourceUrl ? 'website' : null);
+  if (origin === 'file') {
+    const m = /\.[a-z0-9]+$/i.exec(String(doc.sourceFile || ''));
+    return (m && FILE_TYPES[m[0].toLowerCase()]) || 'file';
+  }
+  return origin && ORIGINS.includes(origin) ? origin : 'other';
+}
+
+/**
+ * A document row plus its display type and pageCount (the uploaded PDF's page
+ * total from TenantDocument.sourcePageCount; null for everything else and for
+ * PDFs uploaded before it was recorded). The raw column name is not sent.
+ * Anything that isn't an object passes through unchanged.
+ */
+const withDocType = (doc) => {
+  if (!doc || typeof doc !== 'object') return doc;
+  const { sourcePageCount, ...rest } = doc;
+  return { ...rest, type: docType(doc), pageCount: sourcePageCount || null };
+};
+
 module.exports = {
   ORIGINS, ADDED_VIA, MAX_ANSWER_SOURCES,
   authorOf, parseOrigin, fileSource, writtenSource, websiteSource,
-  answerSources, catalogSource, sourcesText
+  answerSources, catalogSource, sourcesText, docType, withDocType
 };

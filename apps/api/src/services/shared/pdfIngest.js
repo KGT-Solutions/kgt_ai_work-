@@ -82,7 +82,8 @@ function itemsToLines(items) {
 
 /**
  * @param {Buffer} buffer
- * @returns {Promise<{ title: string, pages: Array<Array<{text:string,size:number,y:number}>>, truncated: boolean }>}
+ * @returns {Promise<{ title: string, pages: Array<Array<{text:string,size:number,y:number}>>, numPages: number, truncated: boolean }>}
+ *   numPages: the file's real page total; pages can be shorter when the parse budget runs out
  */
 async function extractPdfLines(buffer) {
   const pdfjs = await loadPdfjs();
@@ -128,7 +129,7 @@ async function extractPdfLines(buffer) {
       pages.push(itemsToLines(content.items));
       page.cleanup();
     }
-    return { title, pages, truncated };
+    return { title, pages, numPages: doc.numPages, truncated };
   } finally {
     await doc.destroy();
   }
@@ -359,7 +360,9 @@ async function pdfToDocuments(buffer, filename) {
   return {
     title,
     pages: documents,
-    pdfPageCount: extracted.pages.length,
+    // The file's real page total (saved as TenantDocument.sourcePageCount),
+    // even when the parse budget stopped reading early.
+    pdfPageCount: extracted.numPages || extracted.pages.length,
     truncated: truncated || extracted.truncated
   };
 }

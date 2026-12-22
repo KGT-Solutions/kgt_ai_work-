@@ -75,7 +75,7 @@ function otpEmail(code) {
 
 /**
  * Emails a new code to the address, replacing any earlier one.
- * @returns {Promise<{ ok: true, email: string, expiresInSeconds: number, resendInSeconds: number }>}
+ * @returns {Promise<{ ok: true, email: string, expiresInSeconds: number, resendInSeconds: number, attemptsLeft: number }>}
  * @throws {VerificationError} 400 bad email, 409 account exists, 429 too soon, 502 mail not sent
  */
 async function sendSignupOtp(rawEmail) {
@@ -109,7 +109,7 @@ async function sendSignupOtp(rawEmail) {
     await prisma.emailVerification.update({ where: { email }, data: { lastSentAt: new Date(0) } }).catch(() => {});
     throw new VerificationError(502, 'We couldn\'t send the verification email just now. Please try again in a minute.');
   }
-  return { ok: true, email, expiresInSeconds: CODE_TTL_MS / 1000, resendInSeconds: RESEND_COOLDOWN_MS / 1000 };
+  return { ok: true, email, expiresInSeconds: CODE_TTL_MS / 1000, resendInSeconds: RESEND_COOLDOWN_MS / 1000, attemptsLeft: MAX_ATTEMPTS };
 }
 
 /**
@@ -137,7 +137,7 @@ async function verifySignupOtp(rawEmail, rawCode) {
     where: { id: row.id, verified: false, attempts: { lt: MAX_ATTEMPTS } },
     data: { attempts: { increment: 1 } }
   });
-  if (!claimed) throw new VerificationError(429, 'Too many wrong codes. Request a new code.');
+  if (!claimed) throw new VerificationError(429, 'Too many wrong codes. Request a new code.', { attemptsLeft: 0 });
 
   if (!sameHash(row.codeHash, hashCode(email, code))) {
     const left = Math.max(0, MAX_ATTEMPTS - (priorAttempts + 1));

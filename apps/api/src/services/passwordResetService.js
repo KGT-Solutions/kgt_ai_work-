@@ -2,10 +2,12 @@ const crypto = require('crypto');
 const prisma = require('../lib/prisma');
 const mailer = require('./mailer');
 const { hashPassword } = require('../utils/password');
+const { signClientToken, TENANT_FIELDS } = require('../middleware/clientAuth');
 
 // Forgot password for client accounts (apps/web/pages/forgot-password.js):
 //   1. requestPasswordReset(email)                 a 6-digit code to the account's email
-//   2. resetPassword(email, otp, newPassword)      code + new password in one step
+//   2. resetPassword(email, otp, newPassword)      code + new password in one step,
+//                                                  then signed in (same body as login)
 //
 // An unknown email is told so immediately ("No account found…"): the signup
 // wizard already reveals whether an address has an account, so hiding it
@@ -18,7 +20,7 @@ const { hashPassword } = require('../utils/password');
 // every guess claims one of 5 attempts atomically BEFORE it's compared (so
 // parallel guesses can't exceed the limit); single use. A successful reset
 // sets passwordChangedAt, which signs the account out of every older session
-// (middleware/clientAuth.js).
+// (middleware/clientAuth.js); the reset itself then gets a fresh session.
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
@@ -74,7 +76,7 @@ function resetEmail(code) {
 
 /**
  * Emails a reset code to the account, voiding any earlier unused one.
- * @returns {Promise<{ ok: true, email: string, expiresInSeconds: number, resendInSeconds: number }>}
+ * @returns {Promise<{ ok: true, email: string, expiresInSeconds: number, resendInSeconds: number, attemptsLeft: number }>}
  * @throws {PasswordResetError} 400 bad email, 404 no account, 403 deactivated, 429 too soon, 502 mail not sent
  */
 async function requestPasswordReset(rawEmail) {
@@ -118,12 +120,13 @@ async function requestPasswordReset(rawEmail) {
     await prisma.passwordResetCode.updateMany({ where: { id: created.id }, data: { usedAt: new Date() } }).catch(() => {});
     throw new PasswordResetError(502, 'We couldn\'t send the reset email just now. Please try again in a minute.');
   }
-  return { ok: true, email, expiresInSeconds: CODE_TTL_MS / 1000, resendInSeconds: RESEND_COOLDOWN_MS / 1000 };
+  return { ok: true, email, expiresInSeconds: CODE_TTL_MS / 1000, resendInSeconds: RESEND_COOLDOWN_MS / 1000, attemptsLeft: MAX_ATTEMPTS };
 }
 
 /**
- * Checks the code and, if it's right, sets the new password — all or nothing.
- * @returns {Promise<{ ok: true }>}
+ * Checks the code and, if it's right, sets the new password — all or nothing —
+ * and returns a new session (unless the company is deactivated).
+ * @returns {Promise<{ ok: true, signedIn: boolean, token?, user?, tenant? }>}
  * @throws {PasswordResetError} 400 bad input / wrong or expired code, 429 too many wrong codes
  */
 async function resetPassword(rawEmail, rawOtp, newPassword) {
@@ -152,7 +155,7 @@ async function resetPassword(rawEmail, rawOtp, newPassword) {
     where: { id: pending.id, usedAt: null, attempts: { lt: MAX_ATTEMPTS } },
     data: { attempts: { increment: 1 } }
   });
-  if (!claimed) throw new PasswordResetError(429, 'Too many wrong codes. Request a new code.');
+  if (!claimed) throw new PasswordResetError(429, 'Too many wrong codes. Request a new code.', { attemptsLeft: 0 });
   if (!sameHash(pending.codeHash, hashCode(user.id, otp))) {
     const left = Math.max(0, MAX_ATTEMPTS - (pending.attempts + 1));
     throw left > 0
@@ -161,16 +164,32 @@ async function resetPassword(rawEmail, rawOtp, newPassword) {
   }
 
   const now = new Date();
-  const done = await prisma.$transaction(async (tx) => {
+  const updated = await prisma.$transaction(async (tx) => {
     // Single use: only an unused code is consumed, once — a second request
     // racing with the same code finds nothing to consume.
     const { count } = await tx.passwordResetCode.updateMany({ where: { id: pending.id, usedAt: null }, data: { usedAt: now } });
-    if (!count) return false;
-    await tx.tenantUser.update({ where: { id: user.id }, data: { passwordHash: hashPassword(password), passwordChangedAt: now } });
-    return true;
+    if (!count) return null;
+    return tx.tenantUser.update({
+      where: { id: user.id },
+      data: { passwordHash: hashPassword(password), passwordChangedAt: now, lastLoginAt: now },
+      select: { id: true, email: true, name: true, tenant: { select: TENANT_FIELDS } }
+    });
   });
-  if (!done) throw new PasswordResetError(400, INVALID);
-  return { ok: true };
+  if (!updated) throw new PasswordResetError(400, INVALID);
+
+  // Signed in straight away, with the same body as POST /client/auth/login.
+  // Every older session is now refused (iat <= the reset's second), so the
+  // new one is dated the second AFTER the reset. A deactivated company gets
+  // no session: login refuses it too, and says why.
+  if (!updated.tenant.active) return { ok: true, signedIn: false };
+  const issuedAt = Math.floor(now.getTime() / 1000) + 1;
+  return {
+    ok: true,
+    signedIn: true,
+    token: signClientToken(updated, { issuedAt }),
+    user: { id: updated.id, email: updated.email, name: updated.name },
+    tenant: updated.tenant
+  };
 }
 
 module.exports = {

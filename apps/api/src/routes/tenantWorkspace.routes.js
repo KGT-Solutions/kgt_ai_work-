@@ -44,7 +44,7 @@ const { wrapRouterAsync } = require('../utils/wrapAsync');
 const { parseBotScope, parseBotPreference, scopeCounts } = require('../services/shared/botScope');
 const { answerCache } = require('../engine/answerCache');
 const { ingestUpload, FileIngestError, MAX_UPLOAD_BYTES } = require('../services/shared/fileIngest');
-const { ORIGINS, parseOrigin, fileSource, writtenSource, websiteSource, sourcesText } = require('../services/shared/docSource');
+const { ORIGINS, parseOrigin, fileSource, writtenSource, websiteSource, sourcesText, withDocType } = require('../services/shared/docSource');
 const { documentChunks } = require('../domains/tenantProfile');
 const { auditTenant, tenantReadiness, recomputeReadiness, saveTenantReadiness, scheduleTenantAudit } = require('../services/botAuditor');
 const { getGuardrails, saveGuardrails, parseGuardrailsInput } = require('../services/guardrails');
@@ -72,7 +72,7 @@ const router = express.Router({ mergeParams: true });
 
 const DOC_FIELDS = {
   id: true, title: true, content: true, category: true, botScope: true, sourceUrl: true,
-  origin: true, sourceFile: true, authorName: true, addedVia: true, createdAt: true, updatedAt: true
+  origin: true, sourceFile: true, sourcePageCount: true, authorName: true, addedVia: true, createdAt: true, updatedAt: true
 };
 const API_KEY_PUBLIC_FIELDS = { id: true, keyPrefix: true, label: true, createdAt: true, lastUsedAt: true, revokedAt: true, allowedOrigins: true };
 const MAX_TITLE_LEN = 200;
@@ -150,7 +150,8 @@ router.get('/documents', async (req, res) => {
     if (!category.ok || !category.value) return res.status(400).json({ error: category.error || 'category is empty' });
     where.category = category.value;
   }
-  res.json(await prisma.tenantDocument.findMany({ where, orderBy: { createdAt: 'desc' }, select: DOC_FIELDS }));
+  const docs = await prisma.tenantDocument.findMany({ where, orderBy: { createdAt: 'desc' }, select: DOC_FIELDS });
+  res.json(docs.map(withDocType));
 });
 
 router.post('/documents', async (req, res) => {
@@ -178,7 +179,7 @@ router.post('/documents', async (req, res) => {
   scheduleTenantAudit(req.tenant.id);
   // Auto-extract any products described in the pasted note into the catalog.
   const importedProducts = await autoPopulateCatalog(req.tenant.id, content, { title });
-  res.status(201).json({ ...doc, importedProducts });
+  res.status(201).json({ ...withDocType(doc), importedProducts });
 });
 
 // ── Any supported file (PDF, .docx, .txt, .md, or a .zip of them), parsed
@@ -222,7 +223,8 @@ router.post('/documents/file', (req, res, next) => fileUpload.single('file')(req
     category: chosen ? chosen.value : suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' }),
     botScope: botScope.value,
     // Inside a .zip, each page names its own file; otherwise the upload's name.
-    ...fileSource(p.sourceFile || req.file.originalname, req)
+    ...fileSource(p.sourceFile || req.file.originalname, req),
+    sourcePageCount: p.sourcePageCount || null // PDFs only: the file's page total
   }));
   await prisma.tenantDocument.createMany({ data: docs });
   await invalidateTenantKnowledge(req.tenant.id);
@@ -257,7 +259,8 @@ router.post('/documents/pdf', pdfUploadMiddleware, async (req, res) => {
     title: p.title.slice(0, MAX_TITLE_LEN),
     content: p.markdown,
     category: chosen ? chosen.value : suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' }),
-    ...fileSource(req.file.originalname, req)
+    ...fileSource(req.file.originalname, req),
+    sourcePageCount: parsed.pdfPageCount || null
   }));
   await prisma.tenantDocument.createMany({ data: docs });
   await invalidateTenantKnowledge(req.tenant.id);
@@ -318,7 +321,7 @@ router.patch('/documents/:documentId', async (req, res) => {
   const updated = await prisma.tenantDocument.update({ where: { id: existing.id }, data, select: DOC_FIELDS });
   await invalidateTenantKnowledge(req.tenant.id); // an edited chunk must be re-read on the very next chat request
   scheduleTenantAudit(req.tenant.id); // knowledge changed → refresh readiness in the background
-  res.json(updated);
+  res.json(withDocType(updated));
 });
 
 router.delete('/documents/:documentId', async (req, res) => {
@@ -329,6 +332,26 @@ router.delete('/documents/:documentId', async (req, res) => {
   await invalidateTenantKnowledge(req.tenant.id); // a deleted chunk must stop being retrievable immediately
   scheduleTenantAudit(req.tenant.id); // fewer documents can change readiness → refresh in the background
   res.status(204).end();
+});
+
+// Bulk delete: { ids: [...] } (1–500 document ids, this tenant's only). Used
+// to undo a website scan: /scrape returns the ids of the pages it imported.
+// Ids that don't exist or belong to another tenant are reported, not an error.
+router.post('/documents/bulk-delete', async (req, res) => {
+  const raw = req.body?.ids;
+  if (!Array.isArray(raw) || !raw.length) return res.status(400).json({ error: 'ids must be a non-empty list of document ids' });
+  if (raw.length > MAX_DOCUMENTS_PER_TENANT) return res.status(400).json({ error: `At most ${MAX_DOCUMENTS_PER_TENANT} documents can be deleted at once` });
+  if (!raw.every((id) => typeof id === 'string' && id.trim() && id.length <= 64)) {
+    return res.status(400).json({ error: 'Every id must be a document id' });
+  }
+  const ids = [...new Set(raw.map((id) => id.trim()))];
+  const { count } = await prisma.tenantDocument.deleteMany({ where: { tenantId: req.tenant.id, id: { in: ids } } });
+  if (count) {
+    await invalidateTenantKnowledge(req.tenant.id); // deleted chunks must stop being retrievable immediately
+    scheduleTenantAudit(req.tenant.id);
+    scheduleFaqGeneration(req.tenant.id);
+  }
+  res.json({ requested: ids.length, deleted: count, notFound: ids.length - count });
 });
 
 // ── Website import
@@ -428,7 +451,7 @@ router.post('/scrape', async (req, res) => {
     skipped: result.skipped,
     rendered: result.rendered,
     importedProducts,
-    documents: created
+    documents: created.map(withDocType)
   });
 });
 
@@ -619,6 +642,17 @@ router.get('/crawl-runs/:id', async (req, res) => {
   const run = await knowledgeSync.getCrawlRun(req.tenant.id, req.params.id);
   if (!run) return res.status(404).json({ error: 'Sync run not found' });
   res.json(run);
+});
+
+// Undo a sync run: deletes the pages it added, keeping any edited since.
+// Updated/removed pages are not restored (see knowledgeSync.undoCrawlRun).
+router.post('/crawl-runs/:id/undo', async (req, res, next) => {
+  try {
+    res.json(await knowledgeSync.undoCrawlRun(req.tenant.id, req.params.id));
+  } catch (e) {
+    if (e instanceof knowledgeSync.KnowledgeSyncError) return res.status(e.statusCode).json({ error: e.message });
+    next(e);
+  }
 });
 
 // ── Generic outbound webhooks (Feature 8, services/webhooks.js). CRUD, a test
@@ -1401,7 +1435,7 @@ router.post('/tickets/:id/answer', async (req, res) => {
   await invalidateTenantKnowledge(req.tenant.id)
     .catch((err) => logger.warn(`[workspace] tenant ${req.tenant.id}: cache invalidation after answer failed: ${err.message}`));
   scheduleTenantAudit(req.tenant.id); // knowledge changed → refresh readiness in the background
-  res.status(201).json({ ticket: { id: ticket.id, status: 'answered' }, document });
+  res.status(201).json({ ticket: { id: ticket.id, status: 'answered' }, document: withDocType(document) });
 });
 
 // ── Leads: visitors who left an email in a chat, with the conversation and

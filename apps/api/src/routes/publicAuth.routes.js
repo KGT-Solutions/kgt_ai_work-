@@ -63,7 +63,8 @@ router.post('/verify-otp', async (req, res) => {
 
 // ── Forgot password (services/passwordResetService.js)
 //   POST /forgot-password  { email }                       -> emails a 6-digit code; 404 if no account
-//   POST /reset-password   { email, otp, newPassword }     -> sets the new password
+//   POST /reset-password   { email, otp, newPassword }     -> sets the new password and signs in:
+//                                                             { ok, signedIn, token, user, tenant } (login's body)
 const isForgotIpLimited = createIpRateLimiter({ name: 'forgot-ip', max: 5, windowMs: 15 * 60 * 1000 });
 const isForgotEmailLimited = createIpRateLimiter({ name: 'forgot-email', max: 3, windowMs: 60 * 60 * 1000 });
 const isResetIpLimited = createIpRateLimiter({ name: 'reset-ip', max: 20, windowMs: 15 * 60 * 1000 });

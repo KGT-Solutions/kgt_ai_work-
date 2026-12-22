@@ -334,6 +334,10 @@ model TenantDocument {
   // constraint in migration 20261205090000_document_sources.
   origin     String?
   sourceFile String? // original file name of an upload ("Return_Policy_2026.pdf")
+  // Page total of the uploaded PDF this section came from (every section of
+  // one PDF holds the same number). Null for anything that isn't a PDF, and
+  // for PDFs uploaded before this was recorded. API exposes it as pageCount.
+  sourcePageCount Int?
   authorName String? // who added it: the dashboard user's name/email, "KGT staff · <name>"
   // How it was added: write | ticket | improvement | upload | crawl | signup | sync | catalog
   addedVia   String?

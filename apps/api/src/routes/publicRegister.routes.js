@@ -179,6 +179,12 @@ function normalizePages(rawPages) {
     const sourceUrl = typeof p?.sourceUrl === 'string' && /^https?:\/\//i.test(p.sourceUrl.trim()) && hostOf(p.sourceUrl.trim())
       ? p.sourceUrl.trim().slice(0, MAX_SOURCE_URL_LEN) : null;
     const sourceFile = !sourceUrl && typeof p?.sourceFile === 'string' && p.sourceFile.trim() ? p.sourceFile.trim().slice(0, MAX_SOURCE_FILE_LEN) : null;
+    // The PDF's page total from /analyze-file or /analyze-pdf, sent back by the
+    // wizard. Display only; kept only for a .pdf file and a sane whole number
+    // (same bounds as the column's CHECK), otherwise dropped rather than refused.
+    const pageCount = Number(p?.pageCount);
+    const sourcePageCount = sourceFile && /\.pdf$/i.test(sourceFile) && Number.isInteger(pageCount) && pageCount >= 1 && pageCount <= 10000
+      ? pageCount : null;
     const page = {
       title: String(p?.title || '').trim().slice(0, MAX_TITLE_LEN),
       content: String(p?.content || '').trim().slice(0, MAX_CONTENT_LEN),
@@ -189,6 +195,7 @@ function normalizePages(rawPages) {
       // uploaded file's section, or an entry typed in the wizard.
       origin: sourceUrl ? 'website' : sourceFile ? 'file' : 'written',
       sourceFile,
+      sourcePageCount,
       addedVia: 'signup'
     };
     if (page.title && page.content) valid.push(page);
@@ -310,6 +317,10 @@ router.post('/analyze-pdf', pdfUploadMiddleware, async (req, res) => {
         title: p.title,
         content: p.markdown,
         url: null,
+        // Same as /analyze-file, so a page sent back on /complete is saved as
+        // a file with its PDF's page total.
+        sourceFile: req.file.originalname,
+        pageCount: result.pdfPageCount || null,
         category: suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' })
       }))
     });
@@ -349,6 +360,7 @@ router.post('/analyze-file', fileUploadMiddleware, async (req, res) => {
         content: p.markdown,
         url: null,
         sourceFile: p.sourceFile,
+        pageCount: p.sourcePageCount, // PDFs only (null otherwise); send it back with the page on /complete
         category: suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' })
       }))
     });

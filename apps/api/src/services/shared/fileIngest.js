@@ -173,7 +173,8 @@ function toPages(sections, title, emptyMessage) {
 
 /**
  * One document file (not a zip).
- * @returns {Promise<{ title: string, pages: Array<{ title: string, markdown: string }>, truncated: boolean }>}
+ * @returns {Promise<{ title: string, pages: Array<{ title: string, markdown: string }>, truncated: boolean, pageCount?: number }>}
+ *   pageCount: the PDF's page total (PDFs only)
  * @throws {FileIngestError | PdfIngestError}
  */
 async function ingestDocument(buffer, filename) {
@@ -182,7 +183,7 @@ async function ingestDocument(buffer, filename) {
   if (buffer.length > MAX_FILE_BYTES) throw new FileIngestError(`${path.basename(filename)} is larger than ${MAX_FILE_BYTES / (1024 * 1024)}MB`, 413);
   if (ext === '.pdf') {
     const r = await pdfToDocuments(buffer, filename);
-    return { title: r.title, pages: r.pages, truncated: r.truncated };
+    return { title: r.title, pages: r.pages, truncated: r.truncated, pageCount: r.pdfPageCount };
   }
   if (ext === '.docx') {
     return { title, ...toPages(await docxSections(buffer, title), title, 'No text was found in that Word file.') };
@@ -282,7 +283,7 @@ async function ingestZip(buffer) {
             }
             if (data) try {
               const doc = await ingestDocument(data, name);
-              pages.push(...doc.pages.map((p) => ({ ...p, sourceFile: name })));
+              pages.push(...doc.pages.map((p) => ({ ...p, sourceFile: name, sourcePageCount: doc.pageCount || null })));
               files.push({ name, ok: true, pages: doc.pages.length, truncated: doc.truncated });
             } catch (err) {
               if (!(err instanceof FileIngestError || err instanceof PdfIngestError)) throw err;
@@ -313,7 +314,7 @@ async function ingestZip(buffer) {
 
 /**
  * Any accepted upload — a document or a zip of them.
- * @returns {Promise<{ pages: Array<{ title: string, markdown: string, sourceFile: string }>,
+ * @returns {Promise<{ pages: Array<{ title: string, markdown: string, sourceFile: string, sourcePageCount: number|null }>,
  *   files: Array<{ name: string, ok: boolean, pages?: number, truncated?: boolean, reason?: string }> }>}
  *   files: what happened to each file (one entry for a single document)
  * @throws {FileIngestError | PdfIngestError} the upload as a whole is unusable
@@ -327,7 +328,7 @@ async function ingestUpload(buffer, filename) {
   if (ext === '.zip') return ingestZip(buffer);
   const doc = await ingestDocument(buffer, filename);
   return {
-    pages: doc.pages.map((p) => ({ ...p, sourceFile: filename })),
+    pages: doc.pages.map((p) => ({ ...p, sourceFile: filename, sourcePageCount: doc.pageCount || null })),
     files: [{ name: filename, ok: true, pages: doc.pages.length, truncated: doc.truncated }]
   };
 }

@@ -583,9 +583,17 @@ async function runTenantChatTurn({ tenant, body, sandbox = false, imageDeps = un
     ? buildConnectForm({ botType })
     : undefined;
 
+  // noMatch: the bot could not answer this turn from the company's knowledge
+  // (fallback, handoff or off-topic redirect). Sent to every client so the UI
+  // can mark the reply; the confidence score itself stays private.
+  const noMatch = !finalAnswered;
+  // Why a reply missed (no_answer / off_topic / outage / budget), or 'partial'
+  // for an answer that left part of the question uncovered. Review data, so
+  // only the dashboard's test chat gets it, like "Answered from".
+  const matchReason = finalAnswered ? (partialGap ? 'partial' : null) : (missReason || 'no_answer');
   // The dashboard's test chat shows "Answered from" under each reply; the
   // public widget never receives it.
-  return { ...reply, ...(form ? { form } : {}), ...(sandbox ? { sources: sources || [], missingInfo: partialGap ? missingInfo : null } : {}), followUps, sessionId: session.id, botType, language, products };
+  return { ...reply, ...(form ? { form } : {}), ...(sandbox ? { sources: sources || [], missingInfo: partialGap ? missingInfo : null, matchReason } : {}), noMatch, followUps, sessionId: session.id, botType, language, products };
 }
 
 /**
@@ -610,7 +618,8 @@ async function refuseImageTurn({ session, botType, language, userContent, answer
     });
     await recordTurn({ session, botType });
   }
-  return { answer, followUps: [], sessionId: session.id, botType, language, products: [] };
+  // A refused photo is not an answer from the knowledge base.
+  return { answer, followUps: [], sessionId: session.id, botType, language, products: [], noMatch: true };
 }
 
 // Shown when a visitor attaches a photo but the tenant has turned image uploads
@@ -646,7 +655,7 @@ async function pausedTurn({ session, botType, language, userContent, source = 't
     ]
   });
   await recordTurn({ session, botType });
-  return { answer, followUps: [], sessionId: session.id, botType, language, products: [], paused: true, pauseReason: session.pauseReason || 'manual' };
+  return { answer, followUps: [], sessionId: session.id, botType, language, products: [], noMatch: false, paused: true, pauseReason: session.pauseReason || 'manual' };
 }
 
 // A short, persona-appropriate lead-in used when we answer a product/listing

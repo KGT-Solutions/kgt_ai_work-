@@ -7,8 +7,11 @@ const { signToken, verifyToken, bearer } = require('../utils/authTokens');
 // this middleware can reach (routes/tenantWorkspace.routes.js reads nothing
 // else). Operator tokens are rejected here.
 
-function signClientToken(user) {
-  return signToken('client', { tenantUserId: user.id });
+// issuedAt (whole seconds, optional): the session's iat. Only the password
+// reset passes it, so its fresh session is dated after passwordChangedAt
+// (see the iat check in requireClient below).
+function signClientToken(user, { issuedAt } = {}) {
+  return signToken('client', { tenantUserId: user.id, ...(issuedAt ? { iat: issuedAt } : {}) });
 }
 
 const TENANT_FIELDS = {
