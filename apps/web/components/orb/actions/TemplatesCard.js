@@ -16,7 +16,7 @@ function Status({ status, onAdd }) {
 
 export default function TemplatesCard({ templates = [], onAdd }) {
   return (
-    <Card title="Templates for the user action" subtitle="Pick one and change what you need. Setup is a choice, not a build.">
+    <Card title="Actions Orb can run" subtitle="What Orb does for a visitor in a chat, and whether each one is on.">
       {/* Mobile (3A): list rows — title + status */}
       <ul className="-mt-1 divide-y divide-orb-hairline lg:hidden">
         {templates.map((t) => (
