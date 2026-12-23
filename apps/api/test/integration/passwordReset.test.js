@@ -172,11 +172,17 @@ describe('forgot password -> reset with the code', () => {
     await forgot();
     const code = codeFromMail();
     const results = await Promise.all(Array.from({ length: 12 }, () => reset(wrong(code))));
-    // A guess that was actually compared reports attemptsLeft; one refused before comparing doesn't.
-    const compared = results.filter((r) => 'attemptsLeft' in r.body).length;
-    assert.equal(codes[0].attempts, 5);
-    assert.equal(compared, 5, `exactly 5 guesses may be compared, got ${compared}`);
-    assert.equal(results.length - compared, 7);
+    // The atomic claim (attempts < 5) lets exactly 5 guesses be compared; every
+    // other one is refused before comparing. Both kinds of refusal say
+    // attemptsLeft: 0, so the counter on the code is the proof.
+    assert.equal(codes[0].attempts, 5, 'exactly 5 guesses may be compared');
+    // A compared guess reports the tries really left after it, never more.
+    const withTriesLeft = results.filter((r) => r.status === 400);
+    assert.ok(withTriesLeft.length <= 4);
+    for (const r of withTriesLeft) assert.ok(r.body.attemptsLeft >= 1 && r.body.attemptsLeft <= 4);
+    const refused = results.filter((r) => r.status === 429 && r.body.attemptsLeft === 0);
+    assert.equal(withTriesLeft.length + refused.length, 12);
+    assert.ok(refused.length >= 8, 'at least the 7 never compared, plus the guess that used the last try');
   });
 
   test('an expired code is refused', async () => {

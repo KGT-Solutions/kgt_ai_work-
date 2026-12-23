@@ -1,10 +1,11 @@
 const defaultPrisma = require('../../lib/prisma');
 const { logger } = require('../../lib/logger');
-const { CrmError, getAccessToken, isHubspotConfigured } = require('./hubspotAuth');
+const { CrmError, getAccessToken } = require('./hubspotAuth');
 // Reuse the provider-agnostic pieces of the Zoho sync so both CRMs retry, back
 // off and shape their audit logs identically. Only the HTTP calls, field names
 // and status vocabulary differ between HubSpot and Zoho.
 const { withRetry, conversationLink, crmSyncEnabled } = require('./zohoSync');
+const { recordSyncOutcome } = require('../shared/byokCredentials');
 
 // Resilient, bi-directional HubSpot CRM sync — the HubSpot counterpart of
 // zohoSync.js. Everything here fails safely: a HubSpot outage, rate limit or bad
@@ -25,6 +26,7 @@ const { withRetry, conversationLink, crmSyncEnabled } = require('./zohoSync');
 const API_PREFIX = '/crm/v3';
 const LEAD_SOURCE = () => String(process.env.HUBSPOT_LEAD_SOURCE || 'KGT Orb website').trim();
 const TIMEOUT_MS = 15000;
+const MAX_NOTE_MESSAGE_CHARS = 5000; // the visitor form message quoted in the contact note
 // note→contact association type (HubSpot defined). See HubSpot associations v4.
 const NOTE_TO_CONTACT_TYPE_ID = Number(process.env.HUBSPOT_NOTE_ASSOCIATION_TYPE_ID || 202);
 // HubSpot codes/categories for "this access token is not valid", whatever the HTTP status.
@@ -168,8 +170,12 @@ async function upsertLead({ apiDomain, token, lead, summary, sessionId, fieldMap
   const { crmRecordId, created } = await upsertContactRecord({ apiDomain, token, email: lead.email, properties, fetchImpl });
 
   const link = conversationLink(sessionId || lead.sessionId);
+  // What the visitor typed in the "Book consultancy" form. HubSpot contacts have
+  // no Description field every portal is sure to have, so it goes in the note.
+  const message = String(extra.message || '').trim().slice(0, MAX_NOTE_MESSAGE_CHARS);
   const body = [
     summary || 'A visitor engaged with the KGT Orb assistant and left their contact details.',
+    message && !String(summary || '').includes(message) ? `\n\nVisitor's message:\n${message}` : '',
     `\n\nSource: ${LEAD_SOURCE()}`,
     link ? `\nConversation: ${link}` : ''
   ].join('');
@@ -197,7 +203,6 @@ async function syncLeadToCrm({ tenant, lead, summary = null, extra = {} }, deps 
   const now = deps.now || Date.now();
 
   if (!crmSyncEnabled()) return { skipped: 'disabled' };
-  if (!isHubspotConfigured()) return { skipped: 'unconfigured' };
 
   let integration;
   try {
@@ -208,6 +213,9 @@ async function syncLeadToCrm({ tenant, lead, summary = null, extra = {} }, deps 
   }
   if (!integration || !integration.isEnabled) return { skipped: 'no-integration' };
   if (integration.provider !== 'HUBSPOT') return { skipped: `provider-${integration.provider}` };
+  // Only the company's own Private App token is used. An old KGT-app row is
+  // never synced; the dashboard asks the company to connect again.
+  if (integration.authMode !== 'token') return { skipped: 'needs_reconnect' };
 
   const logId = await createSyncLog(prisma, {
     tenantId: tenant.id, integrationId: integration.id, leadId: lead.id, operation: 'lead.upsert'
@@ -244,10 +252,14 @@ async function syncLeadToCrm({ tenant, lead, summary = null, extra = {} }, deps 
     }).catch((err) => logger.warn(`[crm] could not mirror CRM id onto lead ${lead.id}: ${err.message}`));
 
     await updateSyncLog(prisma, logId, { status: 'SUCCESS', crmRecordId, attempts });
+    await recordSyncOutcome(prisma.tenantCRMIntegration, { id: integration.id }, null);
     logger.info(`[crm] lead ${lead.id} ${created ? 'created in' : 'updated in'} HubSpot as ${crmRecordId} (tenant ${tenant.slug || tenant.id})`);
     return { synced: true, crmRecordId, created };
   } catch (err) {
     await updateSyncLog(prisma, logId, { status: 'FAILED', error: safeError(err) });
+    // Tell the company, on its Integrations page, that its own token stopped
+    // working (or why the sync failed) — in plain words, never the token.
+    await recordSyncOutcome(prisma.tenantCRMIntegration, { id: integration.id }, err);
     logger.error(`[crm] ERROR: lead ${lead.id} HubSpot sync FAILED (tenant ${tenant.slug || tenant.id}): ${err.message}`);
     return { synced: false, error: err.message };
   }
@@ -267,6 +279,9 @@ async function applyInboundStatus({ recordId, propertyName, value, tenantId = nu
 
   const status = mapHubspotStatus(propertyName, value);
   if (!status) return { updated: false, reason: 'unmapped-status' };
+  // Always one company: the webhook resolved it from that company's own token.
+  // Without one, nothing is matched (a record id alone could be any company's).
+  if (!tenantId) return { updated: false, reason: 'tenant-required' };
 
   try {
     const tenantScope = tenantId ? { tenantId } : {};

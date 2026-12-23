@@ -119,3 +119,6 @@ docs/pdf/build/__pycache__/
 
 # AI evaluation reports (scripts/ai-eval.js): generated per run
 apps/api/eval/reports/
+
+# HubSpot config file
+hubspot.config.yml

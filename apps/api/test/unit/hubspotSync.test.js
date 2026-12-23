@@ -2,8 +2,8 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
 // HubSpot CRM (Feature 9), end to end against a fake HubSpot (fetchImpl) and an
-// in-memory Prisma: OAuth (authorize, code exchange, refresh, single-flight),
-// the connect/disconnect service and its one-CRM-per-tenant rule, the outbound
+// in-memory Prisma: the company's OWN Private App token (checked, sealed, never
+// shown), the connect/disconnect service and its one-CRM-per-tenant rule, the outbound
 // lead sync (upsert + note, retries, a rejected token refreshed once, every
 // failure audited and never thrown), the inbound status mapping, and the
 // dispatcher that routes a lead to Zoho or HubSpot. Nothing reaches the network.
@@ -15,20 +15,16 @@ process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'unit-test-master-sec
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'unit-test-jwt-secret-hubspot';
 
 const { encrypt, decrypt } = require('../../src/utils/encryption');
-const { signToken } = require('../../src/utils/authTokens');
 const auth = require('../../src/services/crm/hubspotAuth');
 const sync = require('../../src/services/crm/hubspotSync');
 const settings = require('../../src/services/crm/hubspotSettings');
 const { syncLeadToCrm: dispatch } = require('../../src/services/crm/crmSync');
 
-const ENV_KEYS = ['CRM_SYNC_ENABLED', 'HUBSPOT_CLIENT_ID', 'HUBSPOT_CLIENT_SECRET', 'HUBSPOT_SCOPE'];
+const ENV_KEYS = ['CRM_SYNC_ENABLED'];
 let saved;
 beforeEach(() => {
   saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-  process.env.CRM_SYNC_ENABLED = 'true';
-  process.env.HUBSPOT_CLIENT_ID = 'hub-client';
-  process.env.HUBSPOT_CLIENT_SECRET = 'hub-secret';
-  delete process.env.HUBSPOT_SCOPE;
+  delete process.env.CRM_SYNC_ENABLED; // on by default
 });
 afterEach(() => {
   for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
@@ -68,6 +64,7 @@ function memoryPrisma({ integration = null, leads = [] } = {}) {
       findFirst: async ({ where }) => (db.integration && db.integration.provider === where.provider && db.integration.portalId === where.portalId
         ? { tenantId: db.integration.tenantId } : null),
       update: async ({ data }) => { Object.assign(db.integration, data); return db.integration; },
+      updateMany: async ({ data }) => { if (db.integration) Object.assign(db.integration, data); return { count: db.integration ? 1 : 0 }; },
       upsert: async ({ where, update, create }) => {
         if (db.integration && db.integration.tenantId === where.tenantId) Object.assign(db.integration, update);
         else db.integration = { id: 'int-1', ...create };
@@ -96,9 +93,8 @@ function memoryPrisma({ integration = null, leads = [] } = {}) {
 const TENANT = { id: 't1', slug: 'northwind' };
 const LEAD = { id: 'lead-1', tenantId: 't1', email: 'ana@example.com', sessionId: 'sess-1', status: 'NEW' };
 const hubIntegration = (over = {}) => ({
-  id: 'int-1', tenantId: 't1', provider: 'HUBSPOT', isEnabled: true, portalId: '4242', fieldMapping: {},
-  accessToken: encrypt('stored-access'), refreshToken: encrypt('stored-refresh'),
-  tokenExpiry: new Date(Date.now() + 60 * 60 * 1000), ...over
+  id: 'int-1', tenantId: 't1', provider: 'HUBSPOT', authMode: 'token', isEnabled: true, portalId: '4242', fieldMapping: {},
+  accessToken: encrypt('stored-access'), refreshToken: null, tokenExpiry: null, ...over
 });
 const fixedToken = async () => ({ accessToken: 'at-1', apiDomain: 'https://api.hubapi.com' });
 
@@ -228,7 +224,7 @@ describe('hubspotSync: syncLeadToCrm', () => {
     assert.deepEqual(tokens, [false, true]);
   });
 
-  test('a hard failure is logged FAILED and returned, never thrown', async () => {
+  test('a hard failure is logged FAILED and returned, never thrown; one bad record does not mark the key', async () => {
     const hub = hubspot([[isUpsert, () => json(400, { category: 'VALIDATION_ERROR' })]]);
     const prisma = memoryPrisma({ integration: hubIntegration(), leads: [LEAD] });
     const r = await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { prisma, fetchImpl: hub.fetchImpl, getToken: fixedToken });
@@ -236,16 +232,30 @@ describe('hubspotSync: syncLeadToCrm', () => {
     assert.match(r.error, /rejected \(400, VALIDATION_ERROR\)/);
     assert.equal(prisma.db.logs[0].status, 'FAILED');
     assert.equal(prisma.db.leads[0].crmRecordId, undefined);
+    assert.equal(prisma.db.integration.lastError, undefined);
   });
 
-  test('does nothing when sync is off, the app is unconfigured, or the tenant has no enabled HubSpot link', async () => {
+  test('a token HubSpot no longer accepts marks the connection as needing attention', async () => {
+    const prisma = memoryPrisma({ integration: hubIntegration(), leads: [LEAD] });
+    const r = await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { prisma, fetchImpl: async () => json(401, {}) });
+    assert.equal(r.synced, false);
+    assert.match(prisma.db.integration.lastError.message, /Paste the current token/);
+  });
+
+  test('a success records when the key last worked', async () => {
+    const hub = hubspot([[isUpsert, () => json(200, { results: [{ id: '905' }] })], [isNote, () => json(201, {})]]);
+    const prisma = memoryPrisma({ integration: hubIntegration(), leads: [LEAD] });
+    await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { prisma, fetchImpl: hub.fetchImpl });
+    assert.ok(prisma.db.integration.lastVerifiedAt instanceof Date);
+    assert.equal(hub.calls[0].headers.authorization, 'Bearer stored-access');
+  });
+
+  test('does nothing when sync is switched off, the row is an old KGT-app one, or the tenant has no enabled HubSpot link', async () => {
     const deps = { fetchImpl: async () => { throw new Error('must not call HubSpot'); }, getToken: fixedToken };
     process.env.CRM_SYNC_ENABLED = 'false';
     assert.deepEqual(await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { ...deps, prisma: memoryPrisma({ integration: hubIntegration() }) }), { skipped: 'disabled' });
-    process.env.CRM_SYNC_ENABLED = 'true';
-    delete process.env.HUBSPOT_CLIENT_SECRET;
-    assert.deepEqual(await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { ...deps, prisma: memoryPrisma({ integration: hubIntegration() }) }), { skipped: 'unconfigured' });
-    process.env.HUBSPOT_CLIENT_SECRET = 'hub-secret';
+    delete process.env.CRM_SYNC_ENABLED;
+    assert.deepEqual(await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { ...deps, prisma: memoryPrisma({ integration: hubIntegration({ authMode: 'oauth', refreshToken: 'x' }) }) }), { skipped: 'needs_reconnect' });
     assert.deepEqual(await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { ...deps, prisma: memoryPrisma() }), { skipped: 'no-integration' });
     assert.deepEqual(await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { ...deps, prisma: memoryPrisma({ integration: hubIntegration({ isEnabled: false }) }) }), { skipped: 'no-integration' });
     assert.deepEqual(await sync.syncLeadToCrm({ tenant: TENANT, lead: LEAD }, { ...deps, prisma: memoryPrisma({ integration: hubIntegration({ provider: 'ZOHO' }) }) }), { skipped: 'provider-ZOHO' });
@@ -272,121 +282,110 @@ describe('hubspotSync: applyInboundStatus', () => {
     assert.equal(prisma.db.leads[0].status, 'NEW');
   });
 
-  test('an email fallback needs a tenant; an unknown value changes nothing', async () => {
+  test('nothing is matched without a company; an unknown value changes nothing', async () => {
     const prisma = memoryPrisma({ leads: [synced] });
     assert.deepEqual(await sync.applyInboundStatus({ email: 'ana@example.com', propertyName: 'hs_lead_status', value: 'connected' }, { prisma }),
-      { updated: false, reason: 'email-match-needs-tenant' });
-    assert.deepEqual(await sync.applyInboundStatus({ recordId: '901', propertyName: 'hs_lead_status', value: 'my_custom' }, { prisma }),
+      { updated: false, reason: 'tenant-required' });
+    assert.deepEqual(await sync.applyInboundStatus({ recordId: '901', propertyName: 'hs_lead_status', value: 'IN_PROGRESS' }, { prisma }),
+      { updated: false, reason: 'tenant-required' });
+    assert.equal(prisma.db.leads[0].status, 'NEW');
+    assert.deepEqual(await sync.applyInboundStatus({ recordId: '901', propertyName: 'hs_lead_status', value: 'my_custom', tenantId: 't1' }, { prisma }),
       { updated: false, reason: 'unmapped-status' });
   });
 });
 
-// ── OAuth ────────────────────────────────────────────────────────────────────
+// ── The company's own Private App token ─────────────────────────────────────
 
-describe('hubspotAuth', () => {
-  test('the consent URL carries the client id, redirect, default contact scopes and state', () => {
-    const url = new URL(auth.authorizeUrl({ redirectUri: 'https://api.kgt.test/api/v1/public/hubspot/callback', state: 'S' }));
-    assert.equal(url.origin + url.pathname, 'https://app.hubspot.com/oauth/authorize');
-    assert.equal(url.searchParams.get('client_id'), 'hub-client');
-    assert.equal(url.searchParams.get('scope'), auth.DEFAULT_SCOPE);
-    assert.equal(url.searchParams.get('state'), 'S');
+const TOKEN = ['pat', 'na1', '11111111-2222-3333-4444-555555555555'].join('-'); // fake; split so secret scanners skip it
+const isInfo = (m, u) => m === 'GET' && u.endsWith('/account-info/v3/details');
+const isContacts = (m, u) => m === 'GET' && u.includes('/crm/v3/objects/contacts?limit=1');
+const isScopes = (m, u) => m === 'POST' && u.endsWith('/oauth/v2/private-apps/get/access-token-info');
+const resp = (status, data) => new Response(JSON.stringify(data), { status });
+const goodHub = (scopes = ['crm.objects.contacts.read', 'crm.objects.contacts.write']) => hubspot([
+  [isInfo, () => resp(200, { portalId: 4242, uiDomain: 'app.hubspot.com' })],
+  [isContacts, () => resp(200, { results: [] })],
+  [isScopes, () => resp(200, { scopes })]
+]);
+
+describe('hubspotAuth (bring your own key)', () => {
+  test('a pasted token is checked with HubSpot: live, which account, can read contacts', async () => {
+    const hub = goodHub();
+    const out = await auth.verifyPrivateAppToken({ token: `  ${TOKEN} `, fetchImpl: hub.fetchImpl });
+    assert.equal(out.portalId, '4242');
+    assert.equal(out.token, TOKEN);
+    assert.equal(hub.calls[0].headers.authorization, `Bearer ${TOKEN}`);
   });
 
-  test('exchangeCode refuses a response without a refresh token', async () => {
-    const hub = hubspot([[isToken, () => json(200, { access_token: 'a', expires_in: 1800 })]]);
-    await assert.rejects(auth.exchangeCode({ code: 'c', redirectUri: 'r', fetchImpl: hub.fetchImpl }), /refresh token/);
+  test('a typo never reaches HubSpot; a dead token is rejected in plain words', async () => {
+    await assert.rejects(auth.verifyPrivateAppToken({ token: 'pat-xx', fetchImpl: async () => { throw new Error('no call'); } }), (e) => e.code === 'invalid_format');
+    await assert.rejects(
+      auth.verifyPrivateAppToken({ token: TOKEN, fetchImpl: hubspot([[isInfo, () => resp(401, { message: 'RAW' })]]).fetchImpl }),
+      (e) => e.code === 'rejected' && !e.message.includes(TOKEN) && !e.message.includes('RAW')
+    );
   });
 
-  test('exchangeCode sends the authorization_code grant and returns the expiry', async () => {
-    const hub = hubspot([[isToken, () => json(200, { access_token: 'a', refresh_token: 'r', expires_in: 1800 })]]);
-    const out = await auth.exchangeCode({ code: 'c', redirectUri: 'https://x/cb', fetchImpl: hub.fetchImpl, now: 0 });
-    assert.deepEqual(out, { accessToken: 'a', refreshToken: 'r', tokenExpiry: new Date(1800 * 1000) });
-    assert.equal(hub.calls[0].body.grant_type, 'authorization_code');
-    assert.equal(hub.calls[0].body.client_secret, 'hub-secret');
+  test('a token that cannot read contacts, or lacks the write scope, is missing_scope', async () => {
+    const noRead = hubspot([[isInfo, () => resp(200, { portalId: 1 })], [isContacts, () => resp(403, {})]]);
+    await assert.rejects(auth.verifyPrivateAppToken({ token: TOKEN, fetchImpl: noRead.fetchImpl }), (e) => e.code === 'missing_scope');
+    await assert.rejects(auth.verifyPrivateAppToken({ token: TOKEN, fetchImpl: goodHub(['crm.objects.contacts.read']).fetchImpl }),
+      (e) => e.code === 'missing_scope' && /contacts\.write/.test(e.message));
   });
 
-  test('a fresh stored token is reused without a refresh', async () => {
-    const out = await auth.getAccessToken({ integration: hubIntegration(), fetchImpl: async () => { throw new Error('no call expected'); } });
-    assert.deepEqual(out, { accessToken: 'stored-access', apiDomain: 'https://api.hubapi.com', refreshed: false });
+  test('an unanswered scopes lookup is not a failure', async () => {
+    const hub = hubspot([[isInfo, () => resp(200, { portalId: 7 })], [isContacts, () => resp(200, {})], [isScopes, () => resp(404, {})]]);
+    assert.equal((await auth.verifyPrivateAppToken({ token: TOKEN, fetchImpl: hub.fetchImpl })).portalId, '7');
   });
 
-  test('an expired token is refreshed once for concurrent callers and persisted encrypted', async () => {
-    let refreshes = 0;
-    const hub = hubspot([[isToken, () => { refreshes += 1; return json(200, { access_token: 'new-access', expires_in: 1800 }); }]]);
-    const prisma = memoryPrisma({ integration: hubIntegration({ tokenExpiry: new Date(Date.now() - 1000) }) });
-    const integration = prisma.db.integration;
-    const [a, b] = await Promise.all([
-      auth.getAccessToken({ integration, prisma, fetchImpl: hub.fetchImpl }),
-      auth.getAccessToken({ integration, prisma, fetchImpl: hub.fetchImpl })
-    ]);
-    assert.equal(refreshes, 1);
-    assert.equal(a.accessToken, 'new-access');
-    assert.equal(b.accessToken, 'new-access');
-    assert.equal(hub.calls[0].body.refresh_token, 'stored-refresh');
-    assert.notEqual(prisma.db.integration.accessToken, 'new-access'); // stored encrypted
-    assert.equal(decrypt(prisma.db.integration.accessToken), 'new-access');
+  test('getAccessToken returns the sealed token; an old KGT-app row and a rejected token ask for a reconnect', async () => {
+    assert.equal((await auth.getAccessToken({ integration: hubIntegration() })).accessToken, 'stored-access');
+    await assert.rejects(auth.getAccessToken({ integration: hubIntegration({ authMode: 'oauth' }) }), (e) => e.authFailure && /old KGT sign-in/.test(e.message));
+    await assert.rejects(auth.getAccessToken({ integration: hubIntegration(), force: true }), (e) => e.authFailure && /Paste the current token/.test(e.message));
+    await assert.rejects(auth.getAccessToken({ integration: hubIntegration({ accessToken: 'garbage' }) }), (e) => e.authFailure && /can no longer be read/.test(e.message));
   });
 
-  test('a 4xx token error is not retryable; a 5xx is', async () => {
-    const integration = hubIntegration({ tokenExpiry: new Date(0), id: 'int-err-1' });
-    await assert.rejects(auth.getAccessToken({ integration, fetchImpl: async () => json(400, {}) }), (e) => e.retryable === false);
-    await assert.rejects(auth.getAccessToken({ integration: { ...integration, id: 'int-err-2' }, fetchImpl: async () => json(503, {}) }), (e) => e.retryable === true);
-  });
-
-  test('fetchAccountInfo reads the portal id', async () => {
-    const out = await auth.fetchAccountInfo({ accessToken: 'a/b', fetchImpl: async (url) => {
-      assert.match(url, /access-tokens\/a%2Fb$/);
-      return json(200, { hub_id: 4242, user: 'u@x', scopes: ['crm.objects.contacts.read'] });
-    } });
-    assert.deepEqual(out, { portalId: '4242', user: 'u@x', scopes: ['crm.objects.contacts.read'] });
+  test('KGT has no HubSpot app: no consent URL, no code exchange', () => {
+    assert.equal(auth.authorizeUrl, undefined);
+    assert.equal(auth.exchangeCode, undefined);
   });
 });
 
-// ── Connect / disconnect service ─────────────────────────────────────────────
-
 describe('hubspotSettings', () => {
-  test('beginConnect is 503 when the platform app is not configured', async () => {
-    delete process.env.HUBSPOT_CLIENT_ID;
-    await assert.rejects(settings.beginConnect({ tenantId: 't1', redirectUri: 'r' }, { prisma: memoryPrisma() }), (e) => e.statusCode === 503);
-  });
-
-  test('one CRM per tenant: HubSpot is refused while Zoho holds the slot', async () => {
-    const prisma = memoryPrisma({ integration: { id: 'z', tenantId: 't1', provider: 'ZOHO', isEnabled: true } });
-    await assert.rejects(settings.beginConnect({ tenantId: 't1', redirectUri: 'r' }, { prisma }), (e) => e.statusCode === 409);
-    const state = signToken('hubspot_oauth', { tenantId: 't1' });
-    await assert.rejects(settings.completeConnect({ state, code: 'c', redirectUri: 'r' }, { prisma, fetchImpl: async () => { throw new Error('no call'); } }), (e) => e.statusCode === 409);
-    const status = await settings.getHubspotStatus('t1', { prisma });
-    assert.equal(status.blockedBy, 'ZOHO');
-    assert.equal(status.connected, false);
-  });
-
-  test('completeConnect refuses a forged state', async () => {
-    await assert.rejects(settings.completeConnect({ state: 'forged', code: 'c', redirectUri: 'r' }, { prisma: memoryPrisma() }), (e) => e.statusCode === 400);
-  });
-
-  test('completeConnect stores encrypted tokens and the portal id; status never shows a token', async () => {
-    const hub = hubspot([
-      [isToken, () => json(200, { access_token: 'acc', refresh_token: 'ref', expires_in: 1800 })],
-      [(m, u) => m === 'GET' && u.includes('/oauth/v1/access-tokens/'), () => json(200, { hub_id: 777 })]
-    ]);
+  test('connectWithToken stores the token sealed with the portal; status shows only its last 4', async () => {
     const prisma = memoryPrisma();
-    const { beginConnect, completeConnect, getHubspotStatus, tenantIdForPortal, disconnect } = settings;
-    const { authUrl } = await beginConnect({ tenantId: 't1', redirectUri: 'https://x/cb' }, { prisma });
-    const state = new URL(authUrl).searchParams.get('state');
+    const s = await settings.connectWithToken({ tenantId: 't1', token: TOKEN }, { prisma, fetchImpl: goodHub().fetchImpl });
+    assert.equal(prisma.db.integration.authMode, 'token');
+    assert.equal(prisma.db.integration.portalId, '4242');
+    assert.equal(decrypt(prisma.db.integration.accessToken), TOKEN);
+    assert.equal(s.status, 'connected');
+    assert.equal(s.credentialHint, TOKEN.slice(-4));
+    assert.ok(!JSON.stringify(s).includes(TOKEN));
+  });
 
-    assert.deepEqual(await completeConnect({ state, code: 'c', redirectUri: 'https://x/cb' }, { prisma, fetchImpl: hub.fetchImpl }), { tenantId: 't1', portalId: '777' });
-    assert.equal(decrypt(prisma.db.integration.refreshToken), 'ref');
-    assert.notEqual(prisma.db.integration.accessToken, 'acc');
+  test('one CRM per tenant: HubSpot is refused while Zoho holds the slot (409 crm_slot_taken)', async () => {
+    const prisma = memoryPrisma({ integration: { id: 'z', tenantId: 't1', provider: 'ZOHO', authMode: 'self_client' } });
+    await assert.rejects(settings.connectWithToken({ tenantId: 't1', token: TOKEN }, { prisma, fetchImpl: goodHub().fetchImpl }),
+      (e) => e.statusCode === 409 && e.code === 'crm_slot_taken');
+    assert.equal(prisma.db.integration.provider, 'ZOHO');
+  });
 
-    const status = await getHubspotStatus('t1', { prisma });
-    assert.equal(status.connected, true);
-    assert.equal(status.portalId, '777');
-    assert.ok(!JSON.stringify(status).includes('acc') && !JSON.stringify(status).includes(prisma.db.integration.refreshToken));
-
-    assert.equal(await tenantIdForPortal('777', { prisma }), 't1');
-    assert.equal(await tenantIdForPortal('999', { prisma }), null);
-    await disconnect('t1', { prisma });
+  test('a rejected token stores nothing', async () => {
+    const prisma = memoryPrisma();
+    await assert.rejects(settings.connectWithToken({ tenantId: 't1', token: TOKEN }, { prisma, fetchImpl: hubspot([[isInfo, () => resp(401, {})]]).fetchImpl }));
     assert.equal(prisma.db.integration, null);
+  });
+
+  test('an old KGT-app row reads as needing a reconnect; Zoho in the slot is blockedBy', async () => {
+    let s = await settings.getHubspotStatus('t1', { prisma: memoryPrisma({ integration: hubIntegration({ authMode: 'oauth', accessToken: null, refreshToken: 'x' }) }) });
+    assert.equal(s.needsReconnect, true);
+    s = await settings.getHubspotStatus('t1', { prisma: memoryPrisma({ integration: { id: 'z', tenantId: 't1', provider: 'ZOHO' } }) });
+    assert.equal(s.blockedBy, 'ZOHO');
+  });
+
+  test('disconnect deletes the token and says how to switch it off in HubSpot', async () => {
+    const prisma = memoryPrisma({ integration: hubIntegration() });
+    const out = await settings.disconnect('t1', { prisma });
+    assert.equal(prisma.db.integration, null);
+    assert.match(out.note, /rotate it or delete the Private App/);
   });
 
   test('disconnect never removes a Zoho link', async () => {

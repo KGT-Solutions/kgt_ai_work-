@@ -1,165 +1,139 @@
-const { test, describe, beforeEach, afterEach } = require('node:test');
+const { test, describe, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 
 process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'test-encryption-key-for-crm';
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
-const { signToken } = require('../../src/utils/authTokens');
-const { CrmError } = require('../../src/services/crm/zohoAuth');
+
 const crmSettings = require('../../src/services/crm/crmSettings');
+const { unseal, seal } = require('../../src/services/shared/byokCredentials');
 
-let prev;
+// services/crm/crmSettings.js: Zoho CRM connected with the company's OWN Self
+// Client. The CRM table is an in-memory stub; Zoho is a fetch stub.
+
+const CLIENT_ID = '1000.ABCDEFGHIJKLMNOPQRST';
+const CLIENT_SECRET = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1';
+const CODE = '1000.0123456789abcdef0123456789abcdef.fedcba9876543210fedcba9876543210';
+const TENANT = 't-crm';
+
+const json = (status, body) => new Response(JSON.stringify(body), { status });
+
+let row, prisma;
 beforeEach(() => {
-  prev = { id: process.env.ZOHO_CLIENT_ID, secret: process.env.ZOHO_CLIENT_SECRET, rt: process.env.ZOHO_REFRESH_TOKEN };
-  process.env.ZOHO_CLIENT_ID = 'zoho-client';
-  process.env.ZOHO_CLIENT_SECRET = 'zoho-secret';
-  // The redirect flow and the Self Client flow are chosen by this variable, so
-  // every test must state which one it is exercising rather than inherit it.
-  // Prisma's client loads apps/api/.env (the path is baked into the generated
-  // client), so on any machine or server that has a real ZOHO_REFRESH_TOKEN
-  // there it would otherwise be set here and beginConnect would take the
-  // Self Client branch. The server-managed suite below sets it back on.
-  delete process.env.ZOHO_REFRESH_TOKEN;
-});
-afterEach(() => {
-  for (const [k, v] of [['ZOHO_CLIENT_ID', prev.id], ['ZOHO_CLIENT_SECRET', prev.secret], ['ZOHO_REFRESH_TOKEN', prev.rt]]) {
-    if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  }
-});
-
-const REDIRECT = 'https://api.kgt.test/api/v1/public/crm/zoho/callback';
-
-describe('crmSettings: getCrmStatus', () => {
-  test('reports a connected integration with recent logs, never leaking tokens', async () => {
-    const prisma = {
-      tenantCRMIntegration: { findUnique: async () => ({ region: 'in', isEnabled: true, refreshToken: 'cipher', tokenExpiry: null, updatedAt: new Date() }) },
-      cRMSyncLog: { findMany: async () => [{ id: 'l1', operation: 'lead.upsert', status: 'SUCCESS', direction: 'outbound', createdAt: new Date() }] }
-    };
-    const s = await crmSettings.getCrmStatus('t1', { prisma });
-    assert.equal(s.connected, true);
-    assert.equal(s.region, 'in');
-    assert.equal(s.provider, 'ZOHO');
-    assert.ok(s.regions.includes('in') && s.regions.includes('com'));
-    assert.equal(s.recentLogs.length, 1);
-    assert.ok(!('refreshToken' in s) && !('accessToken' in s), 'status never exposes tokens');
-  });
-
-  test('no integration reads as not connected', async () => {
-    const prisma = { tenantCRMIntegration: { findUnique: async () => null }, cRMSyncLog: { findMany: async () => [] } };
-    const s = await crmSettings.getCrmStatus('t1', { prisma });
-    assert.equal(s.connected, false);
-    assert.equal(s.isEnabled, false);
-    assert.equal(s.region, 'in'); // selector defaults to India
-  });
-});
-
-describe('crmSettings: beginConnect', () => {
-  test('stores the region and returns a Zoho consent URL carrying a signed state', async () => {
-    let upserted = null;
-    const prisma = { tenantCRMIntegration: { upsert: async (args) => { upserted = args; return {}; } } };
-    const { authUrl } = await crmSettings.beginConnect({ tenantId: 't1', region: 'in', redirectUri: REDIRECT }, { prisma });
-    assert.match(authUrl, /^https:\/\/accounts\.zoho\.in\/oauth\/v2\/auth\?/);
-    const u = new URL(authUrl);
-    assert.equal(u.searchParams.get('client_id'), 'zoho-client');
-    assert.equal(u.searchParams.get('access_type'), 'offline');
-    assert.equal(u.searchParams.get('redirect_uri'), REDIRECT);
-    assert.ok(u.searchParams.get('state'), 'carries a state token');
-    assert.equal(upserted.update.region, 'in');
-  });
-
-  test('rejects an unsupported region and an unconfigured server', async () => {
-    const prisma = { tenantCRMIntegration: { upsert: async () => ({}) } };
-    await assert.rejects(() => crmSettings.beginConnect({ tenantId: 't1', region: 'mars', redirectUri: REDIRECT }, { prisma }),
-      (e) => e instanceof CrmError && e.statusCode === 400);
-    delete process.env.ZOHO_CLIENT_SECRET;
-    await assert.rejects(() => crmSettings.beginConnect({ tenantId: 't1', region: 'in', redirectUri: REDIRECT }, { prisma }),
-      (e) => e instanceof CrmError && e.statusCode === 503);
-  });
-});
-
-describe('crmSettings: server-managed connect (Self Client refresh token)', () => {
-  let srvPrev;
-  beforeEach(() => {
-    srvPrev = { rt: process.env.ZOHO_REFRESH_TOKEN, api: process.env.ZOHO_API_DOMAIN };
-    process.env.ZOHO_REFRESH_TOKEN = 'server-rt';
-    process.env.ZOHO_API_DOMAIN = 'https://www.zohoapis.in';
-  });
-  afterEach(() => {
-    for (const [k, v] of [['ZOHO_REFRESH_TOKEN', srvPrev.rt], ['ZOHO_API_DOMAIN', srvPrev.api]]) {
-      if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    }
-  });
-
-  const fakePrisma = () => {
-    const state = { upserted: null, deleted: false };
-    return {
-      state,
-      tenantCRMIntegration: {
-        upsert: async ({ update }) => { state.upserted = update; return { id: 'int-1', tenantId: 't1', ...update }; },
-        update: async () => ({}),
-        deleteMany: async () => { state.deleted = true; return { count: 1 }; }
-      }
-    };
+  row = null;
+  prisma = {
+    tenantCRMIntegration: {
+      findUnique: async () => row,
+      upsert: async ({ update, create }) => { row = row ? { ...row, ...update } : { id: 'int-1', ...create }; return row; },
+      deleteMany: async ({ where }) => { const n = row && row.provider === where.provider ? 1 : 0; if (n) row = null; return { count: n }; }
+    },
+    cRMSyncLog: { findMany: async () => [] }
   };
+});
 
-  test('getCrmStatus reports serverManaged with the server region', async () => {
-    const prisma = { tenantCRMIntegration: { findUnique: async () => null }, cRMSyncLog: { findMany: async () => [] } };
-    const s = await crmSettings.getCrmStatus('t1', { prisma });
-    assert.equal(s.serverManaged, true);
-    assert.equal(s.serverRegion, 'in');
-    assert.equal(s.region, 'in');
+// A Zoho that accepts the code, lets Leads/Contacts be read and names the org.
+function zoho({ revoked = [], contacts = 200 } = {}) {
+  return async (url, init) => {
+    if (url.includes('/oauth/v2/token/revoke')) { revoked.push(new URL(url).searchParams.get('token')); return json(200, {}); }
+    if (url.endsWith('/oauth/v2/token')) return json(200, { access_token: 'at-new', refresh_token: 'rt-new', expires_in: 3600, api_domain: 'https://www.zohoapis.in' });
+    if (url.includes('/Contacts')) return json(contacts, {});
+    if (url.endsWith('/org')) return json(200, { org: [{ company_name: 'Acme Ltd', id: '1' }] });
+    return json(200, { data: [] });
+  };
+}
+
+const connect = (extra = {}, deps = {}) => crmSettings.connectWithSelfClient(
+  { tenantId: TENANT, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, code: CODE, region: 'in', ...extra },
+  { prisma, fetchImpl: zoho(), ...deps }
+);
+
+describe('getCrmStatus', () => {
+  test('not connected: setup facts (regions, scopes) and nothing else', async () => {
+    const s = await crmSettings.getCrmStatus(TENANT, { prisma });
+    assert.equal(s.status, 'not_connected');
+    assert.equal(s.connected, false);
+    assert.equal(s.configured, true);
+    assert.ok(s.regions.includes('in'));
+    assert.ok(s.regionOptions.find((r) => r.value === 'in').apiConsoleUrl.includes('api-console.zoho.in'));
+    assert.match(s.scopeString, /ZohoCRM\.modules\.leads\.ALL/);
   });
 
-  test('beginConnect adopts the server token in place (no authUrl) and validates it', async () => {
-    const prisma = fakePrisma();
-    const fetchImpl = async () => ({ ok: true, json: async () => ({ access_token: 'at', expires_in: 3600, api_domain: 'https://www.zohoapis.in' }) });
-    const r = await crmSettings.beginConnect({ tenantId: 't1' }, { prisma, fetchImpl });
-    assert.deepEqual(r, { connected: true, region: 'in' });
-    assert.ok(prisma.state.upserted.refreshToken && prisma.state.upserted.refreshToken !== 'server-rt', 'refresh token stored encrypted');
+  test('an old KGT-app row reads as needing a reconnect', async () => {
+    row = { id: 'i', provider: 'ZOHO', authMode: 'oauth', refreshToken: 'cipher', isEnabled: true };
+    const s = await crmSettings.getCrmStatus(TENANT, { prisma });
+    assert.equal(s.status, 'needs_attention');
+    assert.equal(s.needsReconnect, true);
   });
 
-  test('a refresh token that fails validation rolls back and errors', async () => {
-    const prisma = fakePrisma();
-    const fetchImpl = async () => ({ ok: false, status: 401 });
-    await assert.rejects(() => crmSettings.beginConnect({ tenantId: 't1' }, { prisma, fetchImpl }), (e) => e instanceof CrmError);
-    assert.equal(prisma.state.deleted, true, 'rolled back the stored connection');
+  test('HubSpot in the slot shows as blockedBy', async () => {
+    row = { id: 'i', provider: 'HUBSPOT', authMode: 'token', accessToken: 'c' };
+    const s = await crmSettings.getCrmStatus(TENANT, { prisma });
+    assert.equal(s.blockedBy, 'HUBSPOT');
+    assert.equal(s.connected, false);
   });
 });
 
-describe('crmSettings: completeConnect', () => {
-  test('verifies state, exchanges the code and stores encrypted tokens', async () => {
-    const state = signToken('crm_oauth', { tenantId: 't1', region: 'in' });
-    let upserted = null;
-    const prisma = { tenantCRMIntegration: { upsert: async (args) => { upserted = args; return {}; } } };
-    const fetchImpl = async () => ({ ok: true, json: async () => ({ access_token: 'at', refresh_token: 'rt', expires_in: 3600, api_domain: 'https://www.zohoapis.in' }) });
-    const r = await crmSettings.completeConnect({ state, code: 'the-code', redirectUri: REDIRECT }, { prisma, fetchImpl });
-    assert.deepEqual(r, { tenantId: 't1', region: 'in' });
-    assert.notEqual(upserted.update.accessToken, 'at', 'access token stored as ciphertext');
-    assert.notEqual(upserted.update.refreshToken, 'rt', 'refresh token stored as ciphertext');
-    assert.ok(upserted.update.tokenExpiry instanceof Date);
+describe('connectWithSelfClient', () => {
+  test('stores the client and tokens sealed, and returns no secret', async () => {
+    const s = await connect();
+    assert.equal(row.authMode, 'self_client');
+    assert.equal(row.region, 'in');
+    assert.equal(unseal(row.clientSecret), CLIENT_SECRET);
+    assert.equal(unseal(row.refreshToken), 'rt-new');
+    assert.notEqual(row.clientSecret, CLIENT_SECRET);
+    assert.equal(row.credentialHint, CLIENT_ID.slice(-4));
+    assert.equal(s.status, 'connected');
+    assert.match(s.accountLabel, /Acme Ltd/);
+    const text = JSON.stringify(s);
+    for (const leak of [CLIENT_SECRET, CLIENT_ID, 'rt-new', 'at-new']) assert.ok(!text.includes(leak), leak);
   });
 
-  test('a tampered/expired state is a 400 and nothing is stored', async () => {
-    let touched = false;
-    const prisma = { tenantCRMIntegration: { upsert: async () => { touched = true; return {}; } } };
-    await assert.rejects(() => crmSettings.completeConnect({ state: 'not-a-token', code: 'c', redirectUri: REDIRECT }, { prisma }),
-      (e) => e instanceof CrmError && e.statusCode === 400);
-    assert.equal(touched, false);
+  test('an unknown region is refused with invalid_region', async () => {
+    await assert.rejects(connect({ region: 'mars' }), (err) => err.code === 'invalid_region');
+    assert.equal(row, null);
   });
 
-  test('a client token cannot stand in for the OAuth state', async () => {
-    const clientToken = signToken('client', { tenantUserId: 'u1' });
-    const prisma = { tenantCRMIntegration: { upsert: async () => ({}) } };
-    await assert.rejects(() => crmSettings.completeConnect({ state: clientToken, code: 'c', redirectUri: REDIRECT }, { prisma }),
-      (e) => e instanceof CrmError && e.statusCode === 400);
+  test('HubSpot holding the slot is a 409 crm_slot_taken', async () => {
+    row = { id: 'i', provider: 'HUBSPOT', authMode: 'token' };
+    await assert.rejects(connect(), (err) => err.statusCode === 409 && err.code === 'crm_slot_taken');
+  });
+
+  test('a code that cannot read Contacts stores nothing and revokes the new token', async () => {
+    const revoked = [];
+    await assert.rejects(connect({}, { fetchImpl: zoho({ revoked, contacts: 403 }) }), (err) => err.code === 'missing_scope');
+    assert.equal(row, null);
+    assert.deepEqual(revoked, ['rt-new']);
+  });
+
+  test('reconnecting replaces the old Self Client connection and revokes it at Zoho', async () => {
+    row = { id: 'i', provider: 'ZOHO', authMode: 'self_client', region: 'in', refreshToken: seal('rt-old'), clientId: seal(CLIENT_ID), clientSecret: seal(CLIENT_SECRET) };
+    const revoked = [];
+    await connect({}, { fetchImpl: zoho({ revoked }) });
+    assert.deepEqual(revoked, ['rt-old']);
+    assert.equal(unseal(row.refreshToken), 'rt-new');
+  });
+
+  test('replacing an old KGT-app row never revokes KGT\'s token', async () => {
+    row = { id: 'i', provider: 'ZOHO', authMode: 'oauth', region: 'in', refreshToken: seal('kgt-app-token') };
+    const revoked = [];
+    await connect({}, { fetchImpl: zoho({ revoked }) });
+    assert.deepEqual(revoked, []);
+    assert.equal(row.authMode, 'self_client');
   });
 });
 
-describe('crmSettings: disconnect', () => {
-  test('removes the integration', async () => {
-    let where = null;
-    const prisma = { tenantCRMIntegration: { deleteMany: async (args) => { where = args.where; return { count: 1 }; } } };
-    const r = await crmSettings.disconnect('t1', { prisma });
-    assert.deepEqual(r, { connected: false });
-    assert.deepEqual(where, { tenantId: 't1' });
+describe('disconnect', () => {
+  test('revokes at Zoho, deletes the row and says so', async () => {
+    row = { id: 'i', provider: 'ZOHO', authMode: 'self_client', region: 'in', refreshToken: seal('rt-live') };
+    const revoked = [];
+    const out = await crmSettings.disconnect(TENANT, { prisma, fetchImpl: zoho({ revoked }) });
+    assert.deepEqual(revoked, ['rt-live']);
+    assert.equal(row, null);
+    assert.match(out.note, /switched off its access in Zoho/);
+  });
+
+  test('is idempotent and never touches a HubSpot link', async () => {
+    assert.equal((await crmSettings.disconnect(TENANT, { prisma })).note, null);
+    row = { id: 'i', provider: 'HUBSPOT', authMode: 'token' };
+    await crmSettings.disconnect(TENANT, { prisma });
+    assert.equal(row.provider, 'HUBSPOT');
   });
 });

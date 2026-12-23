@@ -14,7 +14,9 @@ const ticket = { id: 'tk1', contactEmail: 'pat@example.com', visitorName: 'Pat L
 const getToken = async ({ integration }) => ({
   accessToken: 'tok', apiDomain: integration.provider === 'HUBSPOT' ? 'https://hub.test' : 'https://zoho.test'
 });
-const prismaWith = (integration) => ({ tenantCRMIntegration: { findUnique: async () => integration } });
+// The company's own key on the row: a HubSpot token or a Zoho Self Client.
+const ownKey = (integration) => (integration ? { authMode: integration.provider === 'HUBSPOT' ? 'token' : 'self_client', ...integration } : integration);
+const prismaWith = (integration) => ({ tenantCRMIntegration: { findUnique: async () => ownKey(integration), updateMany: async () => ({ count: 1 }) } });
 
 function fakeServer(reply) {
   const calls = [];
@@ -90,6 +92,7 @@ test('nothing is sent when sync is off, there is no email, or no enabled integra
   assert.deepEqual(await syncTicketToCrm({ tenant, ticket: { ...ticket, contactEmail: null } }, { ...deps, prisma: prismaWith({ provider: 'HUBSPOT', isEnabled: true }) }), { skipped: 'no-email' });
   assert.deepEqual(await syncTicketToCrm({ tenant, ticket }, { ...deps, prisma: prismaWith(null) }), { skipped: 'no-integration' });
   assert.deepEqual(await syncTicketToCrm({ tenant, ticket }, { ...deps, prisma: prismaWith({ provider: 'ZOHO', isEnabled: false }) }), { skipped: 'no-integration' });
+  assert.deepEqual(await syncTicketToCrm({ tenant, ticket }, { ...deps, prisma: prismaWith({ provider: 'ZOHO', isEnabled: true, authMode: 'oauth' }) }), { skipped: 'needs_reconnect' });
   const broken = { tenantCRMIntegration: { findUnique: async () => { throw new Error('db down'); } } };
   assert.deepEqual(await syncTicketToCrm({ tenant, ticket }, { ...deps, prisma: broken }), { skipped: 'lookup-failed' });
   assert.equal(srv.calls.length, 0);

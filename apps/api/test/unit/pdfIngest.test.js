@@ -225,8 +225,11 @@ describe('POST /analyze-pdf (real express + multer, no DB touched)', () => {
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.pages.length, 1);
-    assert.deepEqual(Object.keys(body.pages[0]).sort(), ['category', 'content', 'title', 'url']);
+    // pageCount and sourceFile were added for the Console (docs/API_CHANGES_FOR_CONSOLE.md).
+    assert.deepEqual(Object.keys(body.pages[0]).sort(), ['category', 'content', 'pageCount', 'sourceFile', 'title', 'url']);
     assert.equal(body.pages[0].url, null);
+    assert.equal(body.pages[0].pageCount, 1);
+    assert.equal(body.pages[0].sourceFile, 'prices.pdf');
     assert.equal(body.pages[0].category, 'CUSTOM_POLICY'); // "prices.pdf" — a price sheet, not an overview
     assert.match(body.pages[0].content, /## Pricing/);
   });

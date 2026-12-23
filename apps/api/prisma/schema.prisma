@@ -113,6 +113,7 @@ model Tenant {
   escalation     TenantEscalationSettings?
   helpdesk       TenantHelpdeskIntegration?
   helpdeskLogs   HelpdeskSyncLog[]
+  integrationEvents IntegrationEvent[]
   retention      TenantRetentionSettings?
   voiceUsage     TenantVoiceUsage[]
   crawlSource    TenantCrawlSource?
@@ -673,6 +674,19 @@ model TenantCRMIntegration {
   accessToken  String? // AES-256-GCM ciphertext; short-lived, refreshed on expiry
   refreshToken String? // AES-256-GCM ciphertext; long-lived, mints access tokens
   tokenExpiry  DateTime? // when accessToken stops being valid
+  // How this tenant connected (bring-your-own-key; KGT holds no provider app):
+  //   'token'       — HubSpot Private App token, kept in accessToken, no expiry
+  //   'self_client' — the tenant's OWN Zoho Self Client: clientId/clientSecret
+  //                   below mint access tokens from refreshToken
+  //   'oauth'       — legacy connection through a KGT-owned app; no longer
+  //                   used for syncing, the tenant must reconnect
+  authMode       String    @default("oauth")
+  clientId       String? // AES-256-GCM ciphertext; tenant's own Zoho client id
+  clientSecret   String? // AES-256-GCM ciphertext; tenant's own Zoho client secret
+  credentialHint String? // last 4 characters of the pasted token/secret, for display only
+  accountLabel   String? // e.g. HubSpot account name or Zoho org, for display
+  lastVerifiedAt DateTime? // last time the provider accepted the credentials
+  lastError      Json? // { message, statusCode?, at } — plain words, never secrets
   // Editable KGT→CRM field map, e.g. { "email": "Email", "phone": "Phone",
   // "name": "Last_Name" }. Defaults are applied in code when a key is absent.
   fieldMapping Json        @default("{}")
@@ -951,6 +965,26 @@ model TenantEmailSettings {
   connectedAt  DateTime?
   connectedBy  String? // actor email/role that connected it
 
+  // Bring your own key: the company's OWN OAuth client (Google Cloud OAuth
+  // client / Microsoft Entra app registration), never a KGT app. 'own_client'
+  // = made with it; 'oauth' = an old row made through KGT's app, which is no
+  // longer used and reads as needing a reconnect.
+  authMode       String    @default("oauth")
+  clientId       String? // encrypted
+  clientSecret   String? // encrypted
+  msTenant       String? // Microsoft only: the directory (tenant) id or domain, or common / organizations
+  credentialHint String? // last 4 characters of the client id, for display
+  lastVerifiedAt DateTime?
+  lastError      Json?
+  // A connect in progress: the client the company pasted, used only by the
+  // consent callback, then moved to the fields above (so an unfinished attempt
+  // never breaks a connection that works).
+  pendingProvider     String?
+  pendingClientId     String? // encrypted
+  pendingClientSecret String? // encrypted
+  pendingMsTenant     String?
+  pendingAt           DateTime?
+
   // Per-email-type toggles (default on). Enforced server-side before each send
   // (services/teamAlerts.js, services/leads.js). Account-security emails
   // (password reset, signup verification) are NOT governed here and always send.
@@ -1039,6 +1073,18 @@ model TenantSheetSync {
   events          String[] @default(["lead.created"])
   enabled         Boolean  @default(false)
 
+  // Bring-your-own-key mode: the tenant pastes a KGT-generated Apps Script into
+  // THEIR OWN sheet and deploys it as a web app; KGT POSTs rows to that URL with
+  // the shared secret. No Google sign-in, no KGT Google app.
+  //   'apps_script' — webAppUrl + sharedSecret below
+  //   'oauth'       — legacy connection through a KGT-owned Google app
+  mode           String    @default("oauth")
+  webAppUrl      String? // AES-256-GCM ciphertext; the URL itself grants write access
+  sharedSecret   String? // AES-256-GCM ciphertext; also embedded in the tenant's script
+  accountLabel   String? // e.g. "Leads 2026 (Google Sheets)": the spreadsheet name the script reported
+  lastVerifiedAt DateTime?
+  lastError      Json? // { message, statusCode?, at } — never secrets
+
   lastStatus String?
   lastSyncAt DateTime?
 
@@ -1098,16 +1144,28 @@ model TenantHelpdeskIntegration {
   freshdeskDomain String?
   apiKey          String? // encrypted
 
-  // Zoho Desk: OAuth via the platform's Zoho app (ZOHO_CLIENT_ID/SECRET) plus a
+  // Zoho Desk: the tenant's own Self Client (clientId/clientSecret below) plus a
   // per-tenant refresh token (encrypted) at a data-centre region, an org id and
   // an optional department the tickets land in. accessToken is a short-lived
-  // cache refreshed as needed (services/crm/zohoAuth.js machinery is reused).
+  // cache refreshed as needed. Legacy rows (authMode 'oauth') used a KGT app.
   region       String?
   orgId        String?
   departmentId String?
   refreshToken String? // encrypted
   accessToken  String? // encrypted
   tokenExpiry  DateTime?
+
+  // Bring-your-own-key: Zoho Desk uses the tenant's OWN Self Client.
+  //   'api_key'     — Freshdesk (apiKey above)
+  //   'self_client' — Zoho Desk with clientId/clientSecret below
+  //   'oauth'       — legacy Zoho Desk through a KGT-owned app; reconnect needed
+  authMode       String    @default("oauth")
+  clientId       String? // encrypted; tenant's own Zoho client id
+  clientSecret   String? // encrypted; tenant's own Zoho client secret
+  credentialHint String? // last 4 characters, for display only
+  accountLabel   String? // e.g. Zoho Desk org name or Freshdesk domain
+  lastVerifiedAt DateTime?
+  lastError      Json? // { message, statusCode?, at } — never secrets
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1136,6 +1194,27 @@ model HelpdeskSyncLog {
 
   @@index([tenantId, createdAt])
   @@index([ticketId])
+}
+
+// ── Integration activity (services/integrationActivity.js). The company's own
+// record of its integrations: who connected or disconnected which one and when
+// (the audit trail), settings changes, and each Google Sheets delivery. Never a
+// key, token, URL or secret: only the integration, what happened, the outcome
+// in plain words, and who did it. Shown only to that company
+// (GET /integrations/activity); deleted with the company.
+model IntegrationEvent {
+  id          String   @id @default(uuid())
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId    String
+  integration String // zoho_crm | hubspot | zoho_desk | freshdesk | google_sheets
+  action      String // connected | disconnected | settings_changed | connect_failed | row.sent | test_row.sent
+  status      String   @default("success") // success | failed
+  message     String? // plain words, scrubbed; e.g. the account connected or why it failed
+  actorType   String   @default("company") // company (a signed-in company user) | system (KGT sending data)
+  actorEmail  String? // the company user who did it; null for system events
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId, createdAt])
 }
 
 // ── Chat-log retention (Feature 16, services/retention.js). Per-tenant policy

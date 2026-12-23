@@ -11,7 +11,8 @@ const crypto = require('crypto');
 // and its tenant id with HMAC-SHA256. Nothing new is stored (no migration), the
 // token is stable for as long as ZOHO_WEBHOOK_SECRET is unchanged, and a token
 // only ever works together with its own company. The platform secret itself
-// stays valid for KGT staff and is never shown to a company.
+// is never accepted by any webhook and never shown to a company: it only
+// derives the per-company tokens, so KGT holds no master key to a company's leads.
 
 function platformSecret() {
   return String(process.env.ZOHO_WEBHOOK_SECRET || '').trim();
@@ -42,4 +43,24 @@ function zohoWebhookPath(tenant) {
   return `/api/v1/webhooks/zoho?${qs}`;
 }
 
-module.exports = { zohoWebhookToken, zohoWebhookPath, platformSecret, safeEqual };
+// ── HubSpot. A company's own Private App sends its webhooks to an address that
+// carries that company's own token (HubSpot cannot add a custom header), so the
+// same per-company HMAC is used, under a different label: a Zoho token never
+// works for HubSpot and vice versa. No KGT HubSpot app or app secret involved.
+
+/** The company's own HubSpot webhook token, or null when webhooks are not configured. */
+function hubspotWebhookToken(tenantId) {
+  const secret = platformSecret();
+  if (!secret || !tenantId) return null;
+  return crypto.createHmac('sha256', secret).update(`hubspot-webhook:v1:${tenantId}`).digest('hex');
+}
+
+/** The Target URL path + query a company pastes into its Private App's Webhooks tab, or null. */
+function hubspotWebhookPath(tenant) {
+  const token = hubspotWebhookToken(tenant?.id);
+  if (!token || !tenant?.slug) return null;
+  const qs = new URLSearchParams({ tenant: tenant.slug, token }).toString();
+  return `/api/v1/webhooks/hubspot?${qs}`;
+}
+
+module.exports = { zohoWebhookToken, zohoWebhookPath, hubspotWebhookToken, hubspotWebhookPath, platformSecret, safeEqual };

@@ -157,7 +157,11 @@ async function resetPassword(rawEmail, rawOtp, newPassword) {
   });
   if (!claimed) throw new PasswordResetError(429, 'Too many wrong codes. Request a new code.', { attemptsLeft: 0 });
   if (!sameHash(pending.codeHash, hashCode(user.id, otp))) {
-    const left = Math.max(0, MAX_ATTEMPTS - (pending.attempts + 1));
+    // The count AFTER this claim: guesses sent in parallel all read the same
+    // `pending`, so counting from it would tell each one "4 left".
+    const now = await prisma.passwordResetCode.findFirst({ where: { id: pending.id }, select: { attempts: true } }).catch(() => null);
+    const used = Number.isInteger(now?.attempts) ? now.attempts : pending.attempts + 1;
+    const left = Math.max(0, MAX_ATTEMPTS - used);
     throw left > 0
       ? new PasswordResetError(400, `That code isn't right. ${left} attempt${left === 1 ? '' : 's'} left.`, { attemptsLeft: left })
       : new PasswordResetError(429, 'Too many wrong codes. Request a new code.', { attemptsLeft: 0 });

@@ -212,10 +212,14 @@ function workspace(base, auth) {
     rotateWebhookSecret: (id) => r(`/webhooks/${enc(id)}/rotate-secret`, { method: 'POST' }),
     testWebhook: (id) => r(`/webhooks/${enc(id)}/test`, { method: 'POST' }),
     listWebhookDeliveries: (webhookId) => r(`/webhooks/deliveries${webhookId ? `?webhookId=${enc(webhookId)}` : ''}`),
-    // Google Sheets sync (Feature 8). Status never includes tokens. connectSheets
-    // returns { authUrl } — the page sends the browser there to grant consent.
+    // Google Sheets sync, bring your own key: KGT never signs in to Google.
+    // getSheetsScript → { script, setupToken, expiresAt, steps } (keep setupToken
+    // in component state only); the company deploys the script in its own sheet
+    // and connectSheets sends back the web app address. Replies are the status.
     getSheetsSync: () => r('/sheets-sync'),
-    connectSheets: () => r('/sheets-sync/connect', { method: 'POST' }),
+    getSheetsScript: () => r('/sheets-sync/script', { method: 'POST' }),
+    connectSheets: ({ webAppUrl, setupToken, sheetName }) => r('/sheets-sync/connect', { method: 'POST', body: { webAppUrl, setupToken, ...(sheetName ? { sheetName } : {}) } }),
+    testSheets: () => r('/sheets-sync/test', { method: 'POST' }),
     disconnectSheets: () => r('/sheets-sync/disconnect', { method: 'POST' }),
     saveSheetsSettings: (patch) => r('/sheets-sync/settings', { method: 'PUT', body: patch }),
     // Product catalog: structured rows + counts. Upload is multipart CSV.
@@ -279,25 +283,25 @@ function workspace(base, auth) {
     getSmtpConfig: () => r('/smtp-config'),
     saveSmtpConfig: (payload) => r('/smtp-config', { method: 'PUT', body: payload }),
     testSmtpConfig: (payload) => r('/smtp-config/test', { method: 'POST', body: payload }),
-    // Email Connection (Feature 10): Google/Microsoft send-only OAuth + per-email
-    // toggles, alongside custom SMTP. Status never includes tokens. connectEmail
-    // returns { authUrl } — the page sends the browser there to grant consent;
-    // the backend callback finishes the link and redirects back here.
+    // Email Connection (Feature 10), bring your own key: the company pastes the
+    // client of an OAuth app made in its OWN Google Cloud / Microsoft Entra;
+    // connectEmail returns { authUrl } for that app's consent screen, and the
+    // backend callback finishes the link and redirects back here. Status never
+    // includes the client secret or tokens.
     getEmailConnection: () => r('/email-connection'),
-    connectEmail: (provider) => r('/email-connection/connect', { method: 'POST', body: { provider } }),
+    connectEmail: ({ provider, clientId, clientSecret, directoryId }) => r('/email-connection/connect', { method: 'POST', body: { provider, clientId, clientSecret, ...(directoryId ? { directoryId } : {}) } }),
     disconnectEmail: () => r('/email-connection/disconnect', { method: 'POST' }),
     saveEmailToggles: (patch) => r('/email-connection/toggles', { method: 'PUT', body: patch }),
-    // CRM integrations (Zoho). Status never includes tokens. connectCrm returns
-    // { authUrl } — the page sends the browser there to grant consent; the
-    // backend callback finishes the link and redirects back here.
+    // Zoho CRM, bring your own key: the company's own Self Client (id, secret
+    // and a one-time code). KGT checks it with Zoho, stores it encrypted and
+    // replies with the status. Status never includes a key.
     getCrmStatus: () => r('/crm'),
-    connectCrm: (region) => r('/crm/connect', { method: 'POST', body: { region } }),
+    connectCrm: ({ clientId, clientSecret, code, region }) => r('/crm/connect', { method: 'POST', body: { clientId, clientSecret, code, region } }),
     disconnectCrm: () => r('/crm/disconnect', { method: 'POST' }),
-    // HubSpot CRM (Feature 9). Same contract as Zoho above — status never includes
-    // tokens, connectHubspot returns { authUrl } for the consent redirect. One CRM
-    // per tenant: connect is refused (409) while Zoho is connected.
+    // HubSpot CRM, bring your own key: the company's own Private App token. One
+    // CRM per workspace: connect is refused (409 crm_slot_taken) while Zoho holds it.
     getHubspotStatus: () => r('/crm/hubspot'),
-    connectHubspot: () => r('/crm/hubspot/connect', { method: 'POST' }),
+    connectHubspot: ({ token }) => r('/crm/hubspot/connect', { method: 'POST', body: { token } }),
     disconnectHubspot: () => r('/crm/hubspot/disconnect', { method: 'POST' }),
     // Bot Branding & Theme Studio: brand kit + three generated widget designs.
     // selectTheme(null) puts the widget back on its classic look.
@@ -358,12 +362,23 @@ function workspace(base, auth) {
     // Human Escalation (Feature 5): trigger keywords + business hours + reply ETA.
     getEscalation: () => r('/escalation'),
     saveEscalation: (payload) => r('/escalation', { method: 'PUT', body: payload }),
-    // Helpdesk (Feature 5): connect Zoho Desk / Freshdesk. Status never includes
-    // secrets. connect verifies the credentials before storing them (encrypted).
+    // Helpdesk: Freshdesk { provider, freshdeskDomain, apiKey } or Zoho Desk
+    // { provider, clientId, clientSecret, code, region, orgId?, departmentId? }.
+    // connect verifies the key before storing it (encrypted). Status never includes secrets.
     getHelpdesk: () => r('/helpdesk'),
     connectHelpdesk: (payload) => r('/helpdesk/connect', { method: 'POST', body: payload }),
     setHelpdeskEnabled: (isEnabled) => r('/helpdesk', { method: 'PATCH', body: { isEnabled } }),
     disconnectHelpdesk: () => r('/helpdesk/disconnect', { method: 'POST' }),
+    // Who connected / changed / disconnected what, and every send. Page with
+    // the reply's nextCursor; null means no more.
+    getIntegrationActivity: ({ integration, limit, cursor } = {}) => {
+      const p = new URLSearchParams();
+      if (integration) p.set('integration', integration);
+      if (limit) p.set('limit', String(limit));
+      if (cursor) p.set('cursor', cursor);
+      const qs = p.toString();
+      return r(`/integrations/activity${qs ? `?${qs}` : ''}`);
+    },
     // Chat-log retention (Feature 16): fixed 30-day server policy (read-only) +
     // a guarded purge (dry-run by default). No setter — the period isn't tenant-configurable.
     getRetention: () => r('/retention'),

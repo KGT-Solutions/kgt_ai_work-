@@ -2,6 +2,7 @@ const express = require('express');
 const { logger } = require('../lib/logger');
 const { completeConnect, EmailConnectionError } = require('../services/emailConnection');
 const { isProvider } = require('../services/emailOAuth');
+const { redact } = require('../services/shared/byokCredentials');
 
 // Public email OAuth callback. Google / Microsoft redirect the tenant's browser
 // here after they grant (or decline) send-only consent:
@@ -16,9 +17,11 @@ const { isProvider } = require('../services/emailOAuth');
 const router = express.Router();
 
 /**
- * Where the provider sends the code back. Must match a redirect URI registered
- * on the OAuth app and be identical for the authorize step and this exchange,
- * so it's pinned per provider by env, falling back to this request's own host.
+ * Where the provider sends the code back. The company registers this exact
+ * address on ITS OWN OAuth client (shown as redirectUris on GET
+ * /email-connection); it must be identical for the authorize step and this
+ * exchange, so it can be pinned per provider by env (the API's public address,
+ * not a secret), falling back to this request's own host.
  */
 function redirectUri(req, provider) {
   const p = String(provider || '').toLowerCase();
@@ -52,8 +55,9 @@ router.get('/:provider/callback', async (req, res) => {
     logger.info(`[email] ${provider} connected for tenant ${tenantId}`);
     return back('connected');
   } catch (err) {
-    logger.error(`[email] ERROR: ${req.params.provider} OAuth callback failed: ${err.message}`);
-    const reason = err instanceof EmailConnectionError && err.statusCode === 400 ? 'expired' : 'exchange_failed';
+    logger.error(`[email] ERROR: ${req.params.provider} OAuth callback failed: ${redact(err.message)}`);
+    // A stable word the Email settings page turns into plain words (never the provider's text).
+    const reason = err instanceof EmailConnectionError ? 'expired' : (typeof err?.code === 'string' ? err.code.slice(0, 40) : 'exchange_failed');
     return back('error', reason);
   }
 });

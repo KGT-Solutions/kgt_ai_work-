@@ -21,12 +21,12 @@ const { crmSyncEnabled } = require('./zohoSync');
  */
 async function syncTicketToCrm({ tenant, ticket }, deps = {}) {
   const prisma = deps.prisma || defaultPrisma;
+  let integration;
   try {
     if (!crmSyncEnabled()) return { skipped: 'disabled' };
     const email = ticket && ticket.contactEmail;
     if (!email) return { skipped: 'no-email' }; // nothing to key a contact on
 
-    let integration;
     try {
       integration = await prisma.tenantCRMIntegration.findUnique({ where: { tenantId: tenant.id } });
     } catch (err) {
@@ -34,18 +34,46 @@ async function syncTicketToCrm({ tenant, ticket }, deps = {}) {
       return { skipped: 'lookup-failed' };
     }
     if (!integration || !integration.isEnabled) return { skipped: 'no-integration' };
+    // Only the company's own key is used; an old KGT-app row has to reconnect.
+    const ownKey = integration.provider === 'HUBSPOT' ? 'token' : 'self_client';
+    if (integration.authMode !== ownKey) return { skipped: 'needs_reconnect' };
 
     const lead = { email }; // the provider helpers only read `.email` off this
     const extra = { name: ticket.visitorName || null, phone: ticket.contactPhone || null, source: ticket.source || 'support_form' };
     const fieldMapping = integration.fieldMapping || {};
     const ctx = { tenant, ticket, integration, lead, extra, fieldMapping, prisma, deps };
 
-    if (integration.provider === 'HUBSPOT') return await mirrorHubspot(ctx);
-    return await mirrorZoho(ctx); // ZOHO (default) upserts to its Contacts module
+    const result = integration.provider === 'HUBSPOT'
+      ? await mirrorHubspot(ctx)
+      : await mirrorZoho(ctx); // ZOHO (default) upserts to its Contacts module
+    if (result && result.synced) {
+      await noteOutcome(prisma, integration, null);
+      await noteActivity(prisma, tenant, integration, result.created ? 'Created a contact for a support ticket.' : 'Updated a contact for a support ticket.');
+    }
+    return result;
   } catch (err) {
+    await noteOutcome(prisma, integration, err);
+    await noteActivity(prisma, tenant, integration, null, err);
     logger.error(`[crm] ticket ${ticket && ticket.id} contact mirror FAILED (tenant ${tenant && (tenant.slug || tenant.id)}): ${err.message}`);
     return { synced: false, error: err.message };
   }
+}
+
+// The company's own key (HubSpot token / Zoho Self Client): tell its
+// Integrations page whether it still works. Legacy rows are left alone.
+async function noteOutcome(prisma, integration, err) {
+  if (!integration || !['token', 'self_client'].includes(integration.authMode)) return;
+  const { recordSyncOutcome } = require('../shared/byokCredentials');
+  await recordSyncOutcome(prisma.tenantCRMIntegration, { id: integration.id }, err);
+}
+
+// The company's activity list (services/integrationActivity.js). Never throws.
+async function noteActivity(prisma, tenant, integration, message, err = null) {
+  if (!integration || !tenant?.id) return;
+  const activity = require('../integrationActivity');
+  const base = { tenantId: tenant.id, integration: integration.provider === 'HUBSPOT' ? 'hubspot' : 'zoho_crm', action: 'contact.sent' };
+  if (err) return activity.recordFailure(base, err, { prisma });
+  return activity.recordEvent({ ...base, message }, { prisma });
 }
 
 async function mirrorHubspot({ tenant, ticket, integration, lead, extra, fieldMapping, prisma, deps }) {
