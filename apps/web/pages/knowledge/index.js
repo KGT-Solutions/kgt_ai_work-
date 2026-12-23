@@ -43,7 +43,7 @@ const originSub = (d) => {
 // Map one API document → a table row.
 const toRow = (d) => ({
   id: d.id,
-  title: d.title,
+  title: d.title || '',
   sub: originSub(d),
   origin: originOf(d),
   categoryId: d.category, // raw enum, for the edit form
@@ -139,7 +139,7 @@ export default function KnowledgePage() {
   const q = search.trim().toLowerCase();
   const visible = rows
     .filter((r) => (tab === 'all' ? true : tab === 'unknown' ? r.origin == null : r.origin === tab))
-    .filter((r) => !q || r.title.toLowerCase().includes(q) || r.content.toLowerCase().includes(q));
+    .filter((r) => !q || (r.title || '').toLowerCase().includes(q) || (r.content || '').toLowerCase().includes(q) || (r.sub || '').toLowerCase().includes(q));
   const totalChars = docs.reduce((s, d) => s + (d.content?.length || 0), 0);
   const tableSubtitle = `${rows.length} entries · ${totalChars.toLocaleString()} characters`;
 

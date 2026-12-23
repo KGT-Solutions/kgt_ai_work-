@@ -1,9 +1,49 @@
 import { useState } from 'react';
-import { Card, Pill, Button, Chip, Input, MobileIcon, cx } from '..';
-import { IconFile, IconSearch, IconChevronRight, IconGlobe, IconPen, IconGrid } from '../icons';
+import { Card, Pill, Button, Chip, MobileIcon, cx } from '..';
+import { IconFile, IconSearch, IconChevronRight, IconGlobe, IconPen, IconGrid, IconClose } from '../icons';
 
 // Leading row icon by document origin (same split as the source tabs).
 const ORIGIN_ICON = { website: IconGlobe, file: IconFile, written: IconPen, catalog: IconGrid };
+
+// Hoisted to module scope: defining these inside KnowledgeTable re-created them as
+// new component types on every keystroke, remounting the search <Input> and losing
+// focus after one character.
+function Tabs({ tabs, activeTab, onTab, className }) {
+  return (
+    <div className={className}>
+      {tabs.map((t) => (
+        <Chip key={t.key} selected={activeTab === t.key} count={t.count} onClick={() => onTab?.(t.key)} className="shrink-0">{t.label}</Chip>
+      ))}
+    </div>
+  );
+}
+// A purpose-built compact search field. Deliberately NOT the shared Orb <Input>:
+// that component's base height/padding (h-12 lg:h-[38px], lg:px-3) are responsive
+// and kept overriding the compact overrides, which caused the icon/text overlap
+// and height mismatch. A plain styled input gives full, conflict-free control.
+function SearchBox({ search, onSearch, className }) {
+  return (
+    <div className={cx('relative', className)}>
+      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-orb-tertiary"><IconSearch size={15} /></span>
+      <input
+        type="text"
+        value={search}
+        onChange={(e) => onSearch?.(e.target.value)}
+        placeholder="Search entries"
+        aria-label="Search entries"
+        className="h-9 w-full rounded-lg border border-orb-stroke bg-orb-white pl-9 pr-8 text-[16px] text-orb-ink placeholder:text-orb-tertiary focus:border-orb-ink focus:outline-none focus:ring-1 focus:ring-orb-ink lg:h-8 lg:text-[13px]"
+      />
+      {search && (
+        <button
+          type="button" onClick={() => onSearch?.('')} aria-label="Clear search"
+          className="absolute right-1.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-orb-tertiary transition-colors hover:bg-orb-subtle hover:text-orb-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink"
+        >
+          <IconClose size={13} />
+        </button>
+      )}
+    </div>
+  );
+}
 
 // "Knowledge Orb can use" — tabs + search, then the entries.
 //   • desktop: a table; a row expands inline to show its content.
@@ -17,20 +57,6 @@ export default function KnowledgeTable({
 }) {
   const [expanded, setExpanded] = useState(null);
 
-  const Tabs = ({ className }) => (
-    <div className={className}>
-      {tabs.map((t) => (
-        <Chip key={t.key} selected={activeTab === t.key} count={t.count} onClick={() => onTab?.(t.key)} className="shrink-0">{t.label}</Chip>
-      ))}
-    </div>
-  );
-  const Search = ({ className }) => (
-    <div className={cx('relative', className)}>
-      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-orb-tertiary"><IconSearch size={15} /></span>
-      <Input value={search} onChange={(e) => onSearch?.(e.target.value)} placeholder="Search entries" className="h-9 pl-8 lg:h-8" />
-    </div>
-  );
-
   return (
     <Card
       title="Knowledge Orb can use"
@@ -38,15 +64,15 @@ export default function KnowledgeTable({
       headerRight={
         // Desktop: tabs + search in the header. Mobile: see the body filter row below.
         <div className="hidden flex-wrap items-center justify-end gap-2 lg:flex">
-          <Tabs className="flex flex-wrap gap-2" />
-          <Search className="w-56" />
+          <Tabs tabs={tabs} activeTab={activeTab} onTab={onTab} className="flex flex-wrap gap-2" />
+          <SearchBox search={search} onSearch={onSearch} className="w-56" />
         </div>
       }
     >
       {/* Mobile filter row — chip tabs scroll sideways, search full width */}
       <div className="mb-4 flex flex-col gap-3 lg:hidden">
-        <Tabs className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1" />
-        <Search className="w-full" />
+        <Tabs tabs={tabs} activeTab={activeTab} onTab={onTab} className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1" />
+        <SearchBox search={search} onSearch={onSearch} className="w-full" />
       </div>
 
       <div className="overflow-hidden rounded-xl border border-orb-hairline">

@@ -57,7 +57,9 @@ const AUDIENCES = {
 // deploys (Tenant.botPreference) — and setBotPreference, which Overview calls
 // after switching so the menu and every page follow at once. A page or section
 // for a bot that isn't deployed is hidden, not disabled; nothing is deleted.
-const SessionContext = createContext(null);
+// Exported so OrbSessionProvider can publish through the SAME context — useSession()
+// then behaves identically on classic dashboard and Orb pages.
+export const SessionContext = createContext(null);
 export const useSession = () => useContext(SessionContext);
 
 const COLLAPSE_KEY = 'kgtSidebarCollapsed';

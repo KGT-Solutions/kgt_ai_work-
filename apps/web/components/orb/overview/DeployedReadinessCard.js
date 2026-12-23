@@ -24,8 +24,8 @@ export default function DeployedReadinessCard({ className = '' }) {
   const report = data?.report || null;
 
   return (
-    <Card title="Knowledge readiness" className={className}>
-      <div className="flex flex-col gap-6">
+    <Card title="Knowledge readiness" className={cx('h-full', className)}>
+      <div className="flex h-full flex-col gap-6">
         {deployed.map((bot) => {
           const botReport = report?.bots?.[bot] || null;
           const score = botReport?.score ?? 0;
@@ -46,7 +46,7 @@ export default function DeployedReadinessCard({ className = '' }) {
           );
         })}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-orb-hairline pt-4">
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-orb-hairline pt-4">
           <span className="orb-small text-orb-secondary">
             To improve the answers, add knowledge.
           </span>
