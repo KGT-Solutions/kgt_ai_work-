@@ -1,6 +1,7 @@
 import Head from 'next/head';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
-import { EmailsCard, SenderCard, RecentlySentTable } from '../../components/orb/email';
+import { EmailsCard, SenderCard } from '../../components/orb/email';
+// RecentlySentTable commented out — no backend sent-email log exists yet (the mailer only logs, never persists a send). Restore when an API is available.
 
 // Email settings page. DATA CONTAINER for the "Recently sent" table; the Emails
 // and Sender cards hold their own form state. Swap DATA for an API source later.
@@ -32,7 +33,7 @@ export default function EmailPage() {
             <SenderCard />
           </div>
 
-          <RecentlySentTable rows={DATA.recentlySent} footerNote={DATA.recentlyFooter} />
+          {/* <RecentlySentTable rows={DATA.recentlySent} footerNote={DATA.recentlyFooter} /> */}
       </div>
     </>
   );

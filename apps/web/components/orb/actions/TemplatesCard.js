@@ -5,7 +5,11 @@ import { Card, Pill, Button, IconCalendar, IconFile, IconPhone, IconLink } from 
 const ICONS = { calendar: IconCalendar, file: IconFile, phone: IconPhone, link: IconLink };
 
 function Status({ status, onAdd }) {
-  if (status === 'added') return <Button variant="primary" size="sm">Active</Button>;
+  // "Active" is a STATUS, not an action — a Vivid Blue pill with a dot (matches
+  // the "blue = live" convention used on the Integrations tiles). Only "Add" is a button.
+  if (status === 'added') return (
+    <Pill tone="blue" className="gap-1.5"><span className="size-1.5 rounded-full bg-orb-white" aria-hidden="true" />Active</Pill>
+  );
   if (status === 'draft') return <Pill tone="neutral">Draft</Pill>;
   return <Button size="sm" onClick={onAdd}>Add</Button>;
 }
