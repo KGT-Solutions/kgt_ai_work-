@@ -118,16 +118,16 @@ const clip = (s, n = LINE_CHARS) => { const t = String(s || '').trim(); return t
 function dashboardLink(view, sessionId) {
   const base = env('DASHBOARD_URL').replace(/\/+$/, '');
   if (!base) return null;
-  if (view === 'tickets') return `${base}/dashboard/tickets`;
+  if (view === 'tickets') return `${base}/tickets`;
   if (view === 'sessions') {
-    return `${base}/dashboard/conversations${sessionId ? `?${new URLSearchParams({ session: sessionId })}` : ''}`;
+    return `${base}/conversations${sessionId ? `?${new URLSearchParams({ session: sessionId })}` : ''}`;
   }
   if (view === 'improvements') {
     const qs = new URLSearchParams({ tab: 'improvements', ...(sessionId ? { session: sessionId } : {}) }).toString();
-    return `${base}/dashboard/documents?${qs}`;
+    return `${base}/knowledge?${qs}`;
   }
   const qs = new URLSearchParams({ ...(view ? { view } : {}), ...(sessionId ? { session: sessionId } : {}) }).toString();
-  return `${base}/dashboard/leads${qs ? `?${qs}` : ''}`;
+  return `${base}/leads${qs ? `?${qs}` : ''}`;
 }
 
 // Internal email: a plain, scannable layout. rows: [label, value]; transcript: [{ role, content }];

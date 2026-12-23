@@ -64,8 +64,6 @@ const sessionToUser = (session) =>
 // `action` keys are resolved to handlers in the component; entries without one
 // are still presentational placeholders (design-only for now).
 const ACCOUNT_ACTIONS = [
-  { label: 'Account settings' },
-  { label: 'Switch theme' },
   { label: 'Sign out', action: 'signout' }
 ];
 
@@ -138,7 +136,7 @@ export default function OrbSidebar({ user: userProp }) {
   // sign-in. The provider does the same on a rejected session.
   const logout = () => {
     setToken('client', null);
-    router.push('/orb-signin');
+    router.push('/login');
   };
   const runAccountAction = (action) => { if (action === 'signout') logout(); };
 

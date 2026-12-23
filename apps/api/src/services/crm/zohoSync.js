@@ -59,12 +59,12 @@ function mapZohoStatus(zohoStatus) {
   return null;
 }
 
-/** A link to the conversation in the dashboard, for the CRM note. Null when DASHBOARD_URL is unset. */
+/** A link to the lead in the Orb console, for the CRM note. Null when DASHBOARD_URL is unset. */
 function conversationLink(sessionId) {
   const base = String(process.env.DASHBOARD_URL || '').replace(/\/+$/, '');
   if (!base) return null;
   const qs = sessionId ? `?${new URLSearchParams({ view: 'leads', session: sessionId })}` : '';
-  return `${base}/dashboard/leads${qs}`;
+  return `${base}/leads${qs}`;
 }
 
 // Zoho search criteria are not URL-parameters-as-usual: special characters in

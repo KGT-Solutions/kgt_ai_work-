@@ -20,7 +20,7 @@ export default function CreateAccountStep({ account, setAccount, onSent }) {
   // Only present when sendOtp actually failed (0G "already started", or any error).
   const errorNotice = describeSignupError(sendOtp.error);
   const accountExists = errorNotice?.kind === 'account-exists';
-  const goToLogin = () => router.push(`/orb-signin?email=${encodeURIComponent(account.email.trim())}`);
+  const goToLogin = () => router.push(`/login?email=${encodeURIComponent(account.email.trim())}`);
 
   const submit = async () => {
     try {

@@ -1,4 +1,4 @@
-// Onboarding API-integration layer for the Orb signup wizard (pages/orb-register).
+// Onboarding API-integration layer for the Orb signup wizard (pages/register).
 //
 // Thin TanStack Query mutation hooks over the public register endpoints in
 // lib/api.js, plus the mappers that turn the wizard's local shapes into the

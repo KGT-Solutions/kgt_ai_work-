@@ -39,7 +39,7 @@ export default function OrbSessionProvider({ children }) {
       .catch((err) => {
         if (err.status !== 401 && err.status !== 403) return;
         setToken('client', null);
-        router.replace(`/orb-signin?next=${encodeURIComponent(router.asPath)}`);
+        router.replace(`/login?next=${encodeURIComponent(router.asPath)}`);
       });
     return () => { alive = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

@@ -33,7 +33,7 @@ function redirectUri(req, provider) {
 function dashboardReturn(result, reason) {
   const base = String(process.env.DASHBOARD_URL || '').replace(/\/+$/, '');
   const qs = new URLSearchParams({ email: result, ...(reason ? { reason } : {}) }).toString();
-  return base ? `${base}/dashboard/smtp?${qs}` : null;
+  return base ? `${base}/email?${qs}` : null;
 }
 
 router.get('/:provider/callback', async (req, res) => {

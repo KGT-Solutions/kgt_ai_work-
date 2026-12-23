@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { OrbAuthShell, OrbStepTracker } from '../../components/orb/auth';
 import { CreateAccountStep, EnterCodeStep, CompanyStep, KnowledgeStep, TrainingStep, ReviewStep } from '../../components/orb/register';
-import { setToken } from '../../lib/api';
+import { api, getToken, setToken } from '../../lib/api';
 import { putSignupHandoff } from '../../lib/signupHandoff';
 
 // Orb onboarding wizard (Figma board "0 · Signup and onboarding", 595:1824).
@@ -17,6 +17,16 @@ export default function OrbRegister() {
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [accountSub, setAccountSub] = useState('create'); // 'create' | 'code'
+  // Force a signed-in visitor off the signup wizard into the console.
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    if (!router.isReady) return;
+    if (!getToken('client')) { setChecking(false); return; }
+    api.clientMe()
+      .then(() => router.replace('/overview'))
+      .catch(() => { setToken('client', null); setChecking(false); });
+  }, [router.isReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Lifted onboarding state ───────────────────────────────────────────────
   const [account, setAccount] = useState({ email: '', password: '' });
@@ -38,9 +48,20 @@ export default function OrbRegister() {
   const topRight = (
     <span className="orb-small text-orb-secondary">
       <span className="hidden sm:inline">Already started? </span>
-      <Link href="/orb-signin" className="orb-small-medium text-orb-ink underline">Log in<span className="hidden sm:inline"> to continue</span></Link>
+      <Link href="/login" className="orb-small-medium text-orb-ink underline">Log in<span className="hidden sm:inline"> to continue</span></Link>
     </span>
   );
+
+  if (checking) {
+    return (
+      <>
+        <Head><title>Set up Orb</title></Head>
+        <div className="orb-theme flex min-h-screen items-center justify-center bg-orb-white">
+          <div className="size-6 animate-spin rounded-full border-2 border-orb-stroke border-t-orb-ink" aria-label="Loading" />
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
