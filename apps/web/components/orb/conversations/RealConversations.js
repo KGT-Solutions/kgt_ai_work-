@@ -4,7 +4,6 @@ import { Button, Toast } from '..';
 import { useSession } from '../../shell/DashboardShell';
 import ConversationList from './ConversationList';
 import ConversationDetail from './ConversationDetail';
-import { SIM_SESSIONS, SIM_COUNTS, SIM_DETAILS } from './simData';
 
 // Real mode for the Conversations page: the left list + right detail wired to
 // the Sessions API (ws.listSessions → GET /sessions, ws.getSession →
@@ -48,7 +47,6 @@ export default function RealConversations({ botType = 'all', className = '' }) {
   const [selectedId, setSelectedId] = useState(null);
   const [busy, setBusy] = useState(null); // 'summarize' | 'pause' | 'export'
   const [toast, setToast] = useState(null);
-  const [simMut, setSimMut] = useState({}); // id -> { pausedAt?, summary?, summarizedAt?, summaryStatus? } (sim-mode local edits)
 
   // Per-bot conversation counts for the toolbar.
   const counts = useQuery({ queryKey: ['orb-session-counts'], queryFn: () => ws.sessionCounts() });
@@ -66,11 +64,7 @@ export default function RealConversations({ botType = 'all', className = '' }) {
     }
   });
 
-  const realSessions = useMemo(() => list.data?.pages.flatMap((p) => p.sessions) ?? [], [list.data]);
-  // Fall back to simulated, API-shaped data when the backend has no sessions, so
-  // the wired Real-mode UI can be previewed with content.
-  const usingSim = !list.isLoading && !list.isError && realSessions.length === 0;
-  const sessions = usingSim ? SIM_SESSIONS : realSessions;
+  const sessions = useMemo(() => list.data?.pages.flatMap((p) => p.sessions) ?? [], [list.data]);
 
   // Keep a valid selection: default to the first session once loaded, and reset
   // when the bot filter changes the set.
@@ -83,7 +77,7 @@ export default function RealConversations({ botType = 'all', className = '' }) {
   const detail = useQuery({
     queryKey: ['orb-session', selectedId],
     queryFn: () => ws.getSession(selectedId),
-    enabled: !!selectedId && !usingSim, // sim detail comes from SIM_DETAILS, not the API
+    enabled: !!selectedId,
     refetchInterval: (query) => (query.state.data?.summaryStatus === 'pending' ? 4000 : false)
   });
 
@@ -101,9 +95,7 @@ export default function RealConversations({ botType = 'all', className = '' }) {
     : `${sessions.length}${list.hasNextPage ? '+' : ''} conversations · newest first`;
   const footerNote = list.isFetchingNextPage ? 'Loading…' : `Showing ${sessions.length}`;
 
-  const d = usingSim
-    ? (selectedId ? { ...SIM_DETAILS[selectedId], ...(simMut[selectedId] || {}) } : null)
-    : detail.data;
+  const d = detail.data;
 
   // Refresh the open session and the list (counts come from the list too).
   const refresh = () => {
@@ -112,33 +104,17 @@ export default function RealConversations({ botType = 'all', className = '' }) {
   };
 
   const summarize = async () => {
-    if (usingSim) {
-      setSimMut((m) => ({ ...m, [selectedId]: { ...m[selectedId], summary: 'Intent: (simulated summary)\nOutcome: generated for preview.', summarizedAt: new Date().toISOString(), summaryStatus: 'done' } }));
-      setToast({ message: 'Simulated summary written.' });
-      return;
-    }
     setBusy('summarize');
     try { await ws.summarizeSession(selectedId); refresh(); }
     catch (e) { setToast({ message: e.message || 'Could not summarize.' }); } finally { setBusy(null); }
   };
   const togglePause = async () => {
-    if (usingSim) {
-      setSimMut((m) => {
-        const cur = m[selectedId]?.pausedAt !== undefined ? m[selectedId].pausedAt : SIM_DETAILS[selectedId]?.pausedAt;
-        return { ...m, [selectedId]: { ...m[selectedId], pausedAt: cur ? null : new Date().toISOString() } };
-      });
-      return;
-    }
     setBusy('pause');
     try { await (d.pausedAt ? ws.resumeSession(selectedId) : ws.pauseSession(selectedId)); refresh(); }
     catch (e) { setToast({ message: e.message || 'Could not update the conversation.' }); } finally { setBusy(null); }
   };
-  const exportOne = () => {
-    if (usingSim) { setToast({ message: 'Simulated data — export is disabled in the demo.' }); return; }
-    try { ws.exportSessionCsv(selectedId); } catch (e) { setToast({ message: e.message }); }
-  };
+  const exportOne = () => { try { ws.exportSessionCsv(selectedId); } catch (e) { setToast({ message: e.message }); } };
   const exportAll = async () => {
-    if (usingSim) { setToast({ message: 'Simulated data — export is disabled in the demo.' }); return; }
     setBusy('export');
     try { await ws.exportSessionsCsv({ botType }); }
     catch (e) { setToast({ message: e.message || 'Could not export.' }); } finally { setBusy(null); }
@@ -167,7 +143,7 @@ export default function RealConversations({ botType = 'all', className = '' }) {
     actions
   };
 
-  const c = usingSim ? SIM_COUNTS : counts.data;
+  const c = counts.data;
   const countsText = c ? `Sales ${c.sales ?? 0} · Support ${c.support ?? 0}` : 'Conversations';
 
   return (

@@ -1,6 +1,7 @@
 import Head from 'next/head';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
-import { EmailConnectionCard, EmailsCard, SenderCard } from '../../components/orb/email';
+import { EmailsCard, SenderCard } from '../../components/orb/email';
+// EmailConnectionCard (OAuth mailbox connect) commented out for now.
 // RecentlySentTable commented out — no backend sent-email log exists yet (the mailer only logs, never persists a send). Restore when an API is available.
 
 // Email settings page. DATA CONTAINER for the "Recently sent" table; the Emails
@@ -28,7 +29,7 @@ export default function EmailPage() {
             <p className="mt-1 orb-body text-orb-secondary">The emails Orb sends for you, who they come from and who gets them.</p>
           </div>
 
-          <EmailConnectionCard />
+          {/* <EmailConnectionCard /> */}
 
           <div className="grid grid-cols-1 items-stretch gap-6 lg:gap-7 lg:grid-cols-[612fr_480fr]">
             <EmailsCard />
