@@ -122,3 +122,7 @@ apps/api/eval/reports/
 
 # HubSpot config file
 hubspot.config.yml
+
+# Local HubSpot CLI files (old KGT app project; holds a private key)
+/Test HubSpot/
+/archived.hubspot.config.yml
