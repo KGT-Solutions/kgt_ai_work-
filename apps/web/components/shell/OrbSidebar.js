@@ -46,6 +46,7 @@ const NAV = [
       // { key: 'team', label: 'Team', icon: 'team' }, // hidden for now
       { key: 'email', label: 'Email', icon: 'email', href: '/email' },
       { key: 'integrations', label: 'Integrations', icon: 'integrations', href: '/integrations' },
+      { key: 'guardrails', label: 'Guardrails', icon: 'guardrails', href: '/guardrails' },
       { key: 'billing', label: 'Plan & billing', icon: 'billing' }
     ]
   }
