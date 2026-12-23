@@ -58,15 +58,14 @@ export default function ConversationDetail({ convo, className = '', onBack }) {
             {convo.pills?.map((p, i) => <Pill key={i} tone={p.tone}>{p.label}</Pill>)}
           </div>
           <p className="mt-1 orb-small text-orb-secondary">{convo.meta}</p>
-          {/* Mobile: the two actions move below as a full-width row. */}
-          <div className="mt-3 grid grid-cols-2 gap-2 lg:hidden">
-            <Button size="onbBack">Open lead</Button>
-            <Button size="onbBack">Open ticket</Button>
+          {/* Mobile: actions move below as a full-width row. Real mode passes
+              convo.actions (summarize / pause / export); dummy keeps the mock pair. */}
+          <div className="mt-3 flex flex-wrap gap-2 lg:hidden">
+            {convo.actions || (<><Button size="onbBack">Open lead</Button><Button size="onbBack">Open ticket</Button></>)}
           </div>
         </div>
-        <div className="hidden shrink-0 gap-2 lg:flex">
-          <Button>Open lead</Button>
-          <Button>Open ticket</Button>
+        <div className="hidden shrink-0 flex-wrap justify-end gap-2 lg:flex">
+          {convo.actions || (<><Button>Open lead</Button><Button>Open ticket</Button></>)}
         </div>
       </div>
 

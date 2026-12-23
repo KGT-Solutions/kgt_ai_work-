@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, Toast } from '..';
 import { useSession } from '../../shell/DashboardShell';
 import ConversationList from './ConversationList';
 import ConversationDetail from './ConversationDetail';
@@ -42,7 +43,13 @@ const leadPills = (leads) => {
 
 export default function RealConversations({ botType = 'all', className = '' }) {
   const { ws } = useSession(); // provided by OrbSessionProvider (orbLayout)
+  const qc = useQueryClient();
   const [selectedId, setSelectedId] = useState(null);
+  const [busy, setBusy] = useState(null); // 'summarize' | 'pause' | 'export'
+  const [toast, setToast] = useState(null);
+
+  // Per-bot conversation counts for the toolbar.
+  const counts = useQuery({ queryKey: ['orb-session-counts'], queryFn: () => ws.sessionCounts() });
 
   // List — cursor paging; refetch while any summary is still being written.
   const list = useInfiniteQuery({
@@ -89,20 +96,66 @@ export default function RealConversations({ botType = 'all', className = '' }) {
   const footerNote = list.isFetchingNextPage ? 'Loading…' : `Showing ${sessions.length}`;
 
   const d = detail.data;
+
+  // Refresh the open session and the list (counts come from the list too).
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['orb-session', selectedId] });
+    qc.invalidateQueries({ queryKey: ['orb-sessions'] });
+  };
+
+  const summarize = async () => {
+    setBusy('summarize');
+    try { await ws.summarizeSession(selectedId); refresh(); }
+    catch (e) { setToast({ message: e.message || 'Could not summarize.' }); } finally { setBusy(null); }
+  };
+  const togglePause = async () => {
+    setBusy('pause');
+    try { await (d.pausedAt ? ws.resumeSession(selectedId) : ws.pauseSession(selectedId)); refresh(); }
+    catch (e) { setToast({ message: e.message || 'Could not update the conversation.' }); } finally { setBusy(null); }
+  };
+  const exportOne = () => { try { ws.exportSessionCsv(selectedId); } catch (e) { setToast({ message: e.message }); } };
+  const exportAll = async () => {
+    setBusy('export');
+    try { await ws.exportSessionsCsv({ botType }); }
+    catch (e) { setToast({ message: e.message || 'Could not export.' }); } finally { setBusy(null); }
+  };
+
+  const actions = d && (
+    <>
+      {!d.summary && d.summaryStatus !== 'pending' && (
+        <Button onClick={summarize} disabled={busy === 'summarize'}>{busy === 'summarize' ? 'Summarizing…' : 'Summarize with AI'}</Button>
+      )}
+      <Button onClick={togglePause} disabled={busy === 'pause'}>{busy === 'pause' ? 'Saving…' : d.pausedAt ? 'Resume bot' : 'Pause'}</Button>
+      <Button onClick={exportOne}>Export</Button>
+    </>
+  );
+
   const convo = d && {
     name: visitorLabel(d),
-    pills: leadPills(d.leads),
+    pills: [...leadPills(d.leads), ...(d.pausedAt ? [{ label: 'Paused', tone: 'yellow' }] : [])],
     meta: `${fmtDateTime(d.startedAt)} · ${plural(d.messageCount)} · ${botLabel(d.botType)}`,
     summary: d.summary || '',
     summaryMeta: d.summarizedAt ? `written ${fmtDateTime(d.summarizedAt)}` : (d.summaryStatus === 'pending' ? 'being written…' : ''),
     messages: (d.messages || []).map((m) => (m.role === 'user'
       ? { role: 'visitor', text: m.content, time: fmtTime(m.createdAt) }
       : { role: 'orb', text: m.content })),
-    footer: 'Phone numbers are masked here. Full details are in Leads & bookings, visible to your team only.'
+    footer: 'Phone numbers are masked here. Full details are in Leads & bookings, visible to your team only.',
+    actions
   };
 
+  const c = counts.data;
+  const countsText = c ? `Sales ${c.sales ?? 0} · Support ${c.support ?? 0}` : 'Conversations';
+
   return (
-    <div className={`grid min-h-[560px] grid-cols-1 overflow-hidden rounded-2xl border border-orb-hairline bg-orb-white lg:h-[calc(100vh-232px)] lg:grid-cols-[380px_1fr] ${className}`}>
+    <div className={`flex flex-col gap-3 ${className}`}>
+      <div className="flex items-center justify-between gap-3">
+        <p className="orb-small text-orb-secondary">{countsText}</p>
+        <Button size="md" variant="secondary" onClick={exportAll} disabled={busy === 'export' || !sessions.length}
+          className={busy === 'export' || !sessions.length ? 'opacity-45' : ''}>
+          {busy === 'export' ? 'Exporting…' : 'Export CSV'}
+        </Button>
+      </div>
+    <div className="grid min-h-[560px] grid-cols-1 overflow-hidden rounded-2xl border border-orb-hairline bg-orb-white lg:h-[calc(100vh-288px)] lg:grid-cols-[380px_1fr]">
       <ConversationList
         header={listHeader}
         items={items}
@@ -123,6 +176,9 @@ export default function RealConversations({ botType = 'all', className = '' }) {
           {list.isLoading ? 'Loading…' : 'No conversations yet.'}
         </div>
       )}
+    </div>
+
+      <Toast open={!!toast} message={toast?.message} onClose={() => setToast(null)} />
     </div>
   );
 }
