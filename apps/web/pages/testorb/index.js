@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Head from 'next/head';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
@@ -39,6 +39,49 @@ export default function TestOrbPage() {
   const [input, setInput] = useState('');
   const [image, setImage] = useState(null); // base64 data URL staged for the next send
   const [imgError, setImgError] = useState('');
+
+  // Voice input: record via MediaRecorder, transcribe via ws.transcribe → fills
+  // the composer (does NOT send). '' | 'listening' | 'transcribing'.
+  const [voiceStatus, setVoiceStatus] = useState('');
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const recorderRef = useRef(null);
+  const chunksRef = useRef([]);
+  const streamRef = useRef(null);
+  useEffect(() => { setVoiceSupported(!!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder)); }, []);
+
+  const stopTracks = () => { streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; };
+  const startVoice = async () => {
+    setImgError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const rec = new MediaRecorder(stream);
+      recorderRef.current = rec;
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => { if (e.data?.size) chunksRef.current.push(e.data); };
+      rec.onstop = async () => {
+        const type = rec.mimeType || 'audio/webm';
+        stopTracks();
+        const blob = new Blob(chunksRef.current, { type });
+        chunksRef.current = []; recorderRef.current = null;
+        if (!blob.size) { setVoiceStatus(''); return; }
+        setVoiceStatus('transcribing');
+        try {
+          const ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'mp4' : 'webm';
+          const data = await ws.transcribe(blob, `voice.${ext}`);
+          if (data?.language === 'en' || data?.language === 'hi') setLang(data.language);
+          setInput((prev) => (prev ? `${prev} ${data?.text || ''}`.trim() : (data?.text || '')));
+        } catch (err) { setImgError(err.message || 'Could not transcribe that. Please try again.'); }
+        finally { setVoiceStatus(''); }
+      };
+      rec.start();
+      setVoiceStatus('listening');
+    } catch { setImgError('Could not access the microphone.'); setVoiceStatus(''); }
+  };
+  const toggleVoice = () => {
+    if (voiceStatus === 'listening') { try { recorderRef.current?.stop(); } catch { /* ignore */ } }
+    else if (!voiceStatus) startVoice();
+  };
 
   // Starter questions written from the tenant's docs; poll while generating.
   const { data: faqs } = useQuery({
@@ -173,6 +216,9 @@ export default function TestOrbPage() {
               onSend={send}
               onStarter={(q) => send(q)}
               onFollowUp={(q) => send(q)}
+              voiceSupported={voiceSupported}
+              voiceStatus={voiceStatus}
+              onVoice={toggleVoice}
             />
             <div className="flex flex-col gap-3 lg:gap-7">
               <KnowledgeReadinessPanel

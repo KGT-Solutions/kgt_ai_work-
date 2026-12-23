@@ -45,9 +45,19 @@ function Message({ m, isLast, onFollowUp }) {
   );
 }
 
+// A small mic glyph (Orb has no mic icon).
+function MicIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="6" y="2" width="4" height="7" rx="2" /><path d="M4 7.5a4 4 0 0 0 8 0M8 11.5V14M6 14h4" />
+    </svg>
+  );
+}
+
 export default function TestChatCard({
   bot = 'support', onBot, lang = 'en', onLang, messages = [], pending, suggested = [], generating, onRefresh,
-  input = '', onInput, image, imgError, onPickImage, onRemoveImage, onSend, onStarter, onFollowUp
+  input = '', onInput, image, imgError, onPickImage, onRemoveImage, onSend, onStarter, onFollowUp,
+  voiceSupported, voiceStatus, onVoice
 }) {
   const fileRef = useRef(null);
   const scrollRef = useRef(null);
@@ -118,6 +128,17 @@ export default function TestChatCard({
           className="hidden size-11 shrink-0 items-center justify-center rounded-lg border border-orb-stroke text-orb-secondary transition-colors hover:text-orb-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink lg:flex">
           <IconUpload size={16} />
         </button>
+        {voiceSupported && (
+          <button type="button" onClick={onVoice} disabled={voiceStatus === 'transcribing'}
+            aria-label={voiceStatus === 'listening' ? 'Stop recording' : 'Record voice'}
+            className={cx('flex size-11 shrink-0 items-center justify-center rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink',
+              voiceStatus === 'listening' ? 'border-orb-ink bg-orb-ink text-orb-white' : 'border-orb-stroke text-orb-secondary hover:text-orb-ink',
+              voiceStatus === 'transcribing' && 'opacity-50')}>
+            {voiceStatus === 'transcribing'
+              ? <span className="flex gap-0.5">{[0, 150, 300].map((d) => <span key={d} className="size-1 animate-bounce rounded-full bg-current" style={{ animationDelay: `${d}ms` }} />)}</span>
+              : <MicIcon size={16} />}
+          </button>
+        )}
         <div className="relative min-w-0 flex-1">
           <Input value={input} onChange={(e) => onInput?.(e.target.value)} placeholder="Ask Orb what a patient would ask…" className="h-11 pr-12" />
           <button type="submit" aria-label="Send" disabled={pending || (!input.trim() && !image)}
