@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import Head from 'next/head';
+import { useRouter } from 'next/router';
+import { useQuery } from '@tanstack/react-query';
 import { orbLayout } from '../../components/orb/OrbSessionProvider';
 import { Button } from '../../components/orb';
+import { useSession } from '../../components/shell/DashboardShell';
+import { useCrmStatus } from '../../components/orb/queries';
 import { TemplatesCard, IntegrationsCard, EditActionDrawer } from '../../components/orb/actions';
 // ActionsTable ("Your actions") commented out for now — see below.
 
@@ -17,10 +21,7 @@ const DATA = {
     { id: 't_smalltalk', icon: 'file', title: 'Small talk replies', status: 'added' },
     { id: 't_keyword', icon: 'link', title: 'Route by keyword', status: 'added' }
   ],
-  integrations: [
-    { id: 'zoho', icon: 'crm', name: 'Zoho CRM', desc: 'Connected · leads go to Sanvi’s .in account', connected: true },
-    { id: 'email', icon: 'mail', name: 'Email', desc: 'Connected · frontdesk@sanvifertility.in', connected: true }
-  ],
+  // "Where actions send things" is wired below (CRM + Email real status); no mock here.
   // Mock cards for the five conversational actions the engine fires mid-chat
   // (domains/handoffActions.js + smallTalk.js). Not wired — illustrative only.
   actions: [
@@ -38,7 +39,29 @@ export default function ActionsPage() {
   // const actions = DATA.actions.map((a) => ({ ...a, on: ons[a.id] }));
   // const toggle = (a, v) => setOns((s) => ({ ...s, [a.id]: v }));
   const [edit, setEdit] = useState(null); // the action being edited, or {} for new, or null when closed
-  const openEdit = (a) => setEdit({ title: a?.title, subtitle: a ? `${a.title} · ${a.on ? 'on' : 'off'} · ${a.stat} in the last 7 days` : undefined });
+
+  // "Where actions send things" — real status for the two destinations. Connect
+  // redirects to the page that owns the setup (Integrations for CRM, Email page).
+  const router = useRouter();
+  const { ws } = useSession();
+  const { data: crm } = useCrmStatus();
+  const { data: emailConn } = useQuery({ queryKey: ['orb-email-connection'], queryFn: () => ws.getEmailConnection() });
+  const { data: smtp } = useQuery({ queryKey: ['orb-smtp-config'], queryFn: () => ws.getSmtpConfig() });
+
+  const crmConnected = !!crm?.connected;
+  const emailConnected = !!(emailConn?.connected || smtp?.configured);
+  const integrations = [
+    {
+      id: 'zoho', icon: 'crm', name: 'Zoho CRM', connected: crmConnected, href: '/integrations',
+      desc: crmConnected
+        ? `Connected${crm.accountLabel ? ` · ${crm.accountLabel}` : crm.regionLabel ? ` · ${crm.regionLabel}` : ''}`
+        : 'Send captured leads to your CRM'
+    },
+    {
+      id: 'email', icon: 'mail', name: 'Email', connected: emailConnected, href: '/email',
+      desc: emailConnected ? `Connected${emailConn?.email ? ` · ${emailConn.email}` : ''}` : 'Send alerts and confirmations from your mailbox'
+    }
+  ];
 
   return (
     <>
@@ -60,7 +83,7 @@ export default function ActionsPage() {
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-[630fr_480fr] lg:gap-7">
             <TemplatesCard templates={DATA.templates} />
-            <IntegrationsCard integrations={DATA.integrations} />
+            <IntegrationsCard integrations={integrations} onConnect={(it) => router.push(it.href)} />
           </div>
       </div>
 
