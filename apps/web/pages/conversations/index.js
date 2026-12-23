@@ -50,7 +50,7 @@ const DATA = {
 };
 
 export default function ConversationsPage() {
-  const [mode, setMode] = useState('real'); // 'real' = Sessions API (default) · 'dummy' = mock design
+  const [mode, setMode] = useState('dummy'); // 'dummy' = mock design (default) · 'real' = Sessions API
   const [tab, setTab] = useState('all');
   const [range, setRange] = useState('7d');
   const [branch, setBranch] = useState('all');
