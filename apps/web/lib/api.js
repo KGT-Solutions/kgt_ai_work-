@@ -13,6 +13,11 @@ export const BASE_URL = (process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_URL).rep
 // also means signing in as one never silently reuses the other.
 const TOKEN_KEYS = { operator: 'kgtStaffToken', client: 'kgtClientToken' };
 
+/** The localStorage key a session kind is kept under (for cross-tab listeners). */
+export function tokenStorageKey(kind) {
+  return TOKEN_KEYS[kind];
+}
+
 export function getToken(kind) {
   if (typeof window === 'undefined') return null;
   try {

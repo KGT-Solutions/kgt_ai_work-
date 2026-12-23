@@ -2,7 +2,7 @@ import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, clientWorkspace, setToken } from '../../lib/api';
+import { api, clientWorkspace, setToken, tokenStorageKey } from '../../lib/api';
 import { botsFor } from '../../lib/botPreferences';
 import { Logo, Skeleton, cx } from '../ui';
 import { useToast } from '../ui/toast';
@@ -96,6 +96,26 @@ export default function DashboardShell({ audience, children }) {
         router.replace(`${config.loginPath}?next=${encodeURIComponent(router.asPath)}`);
       });
     return () => { alive = false; };
+  }, [audience]);
+
+  // Every tab of a browser shares one saved session. When another tab signs
+  // in as someone else, or signs out, this tab would otherwise keep showing
+  // the old company's name while its requests carry the new token, mixing two
+  // companies on one screen. So follow the change at once: a new session
+  // reloads the page for it, a removed one goes to the login page.
+  useEffect(() => {
+    const key = tokenStorageKey(config.tokenKind);
+    const onStorage = (e) => {
+      if (e.key !== null && e.key !== key) return; // null key: all storage was cleared
+      let now = null;
+      try { now = window.localStorage.getItem(key); } catch { /* storage blocked */ }
+      if (e.key === key && now === e.oldValue) return;
+      setSession(null);
+      if (now) window.location.reload();
+      else router.replace(`${config.loginPath}?next=${encodeURIComponent(router.asPath)}`);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, [audience]);
 
   useEffect(() => { setDrawerOpen(false); }, [router.asPath]);
