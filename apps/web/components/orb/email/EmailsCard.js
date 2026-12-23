@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Toggle, Toast, IconClose, IconPlus } from '..';
+import { Toggle, Toast } from '..';
 import { useSession } from '../../shell/DashboardShell';
 
 // "Emails Orb sends" — the three email types the bot sends, matching the
@@ -9,9 +9,9 @@ import { useSession } from '../../shell/DashboardShell';
 // Account-security emails always send and aren't listed.
 
 const EMAIL_TYPES = [
-  { key: 'leadAlerts', title: 'New lead alerts', desc: 'Email your team when a visitor leaves their email address.' },
-  { key: 'attentionAlerts', title: 'Needs-attention alerts', desc: 'Email your team when the bot hands a visitor off to a person.' },
-  { key: 'visitorConfirmation', title: 'Visitor confirmation', desc: 'Email the visitor a confirmation after they share their email. It quotes only Orb’s answers from your knowledge, never what the visitor typed.' }
+  { key: 'leadAlerts', title: 'New lead alerts', desc: 'Tell your team when a visitor leaves their email.' },
+  { key: 'attentionAlerts', title: 'Needs-attention alerts', desc: 'Tell your team when a chat is handed to a person.' },
+  { key: 'visitorConfirmation', title: 'Visitor confirmation', desc: 'Confirm back to the visitor (quotes only Orb’s answers).' }
 ];
 
 function TypeRow({ title, desc, on, busy, onToggle }) {
@@ -28,22 +28,12 @@ function TypeRow({ title, desc, on, busy, onToggle }) {
   );
 }
 
-function AddressChip({ label, onRemove }) {
-  return (
-    <span className="inline-flex h-6 items-center gap-1.5 rounded-lg bg-orb-subtle px-2.5 orb-small-medium text-orb-ink">
-      {label}
-      <button type="button" onClick={onRemove} aria-label={`Remove ${label}`} className="text-orb-tertiary transition-colors hover:text-orb-ink focus:outline-none"><IconClose size={11} /></button>
-    </span>
-  );
-}
-
-export default function EmailsCard({ recipients: initialRecipients = ['frontdesk@sanvifertility.in', 'nikita@sanvifertility.in'] }) {
+export default function EmailsCard() {
   const { ws } = useSession();
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState(null);
   const [toast, setToast] = useState(null);
-  const [recipients, setRecipients] = useState(initialRecipients);
 
   useEffect(() => {
     let alive = true;
@@ -72,7 +62,7 @@ export default function EmailsCard({ recipients: initialRecipients = ['frontdesk
     <div className="rounded-xl border border-orb-hairline bg-orb-white lg:rounded-2xl">
       <div className="border-b border-orb-hairline px-4 py-5 lg:px-7 lg:py-6">
         <p className="orb-card-title text-orb-ink">Emails Orb sends</p>
-        <p className="mt-0.5 orb-small text-orb-secondary">Switch each one on or off. Account-security emails (password resets, sign-in codes) always send.</p>
+        <p className="mt-0.5 orb-small text-orb-secondary">Switch each on or off. Security emails always send.</p>
       </div>
 
       {loading ? (
@@ -86,16 +76,6 @@ export default function EmailsCard({ recipients: initialRecipients = ['frontdesk
           ))}
         </div>
       )}
-
-      <div className="border-t border-orb-hairline px-4 py-4 lg:px-7">
-        <p className="orb-small-medium text-orb-secondary">Team emails go to</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {recipients.map((a) => <AddressChip key={a} label={a} onRemove={() => setRecipients((xs) => xs.filter((x) => x !== a))} />)}
-          <button type="button" className="inline-flex h-6 items-center gap-1 rounded-lg border border-dashed border-orb-stroke px-2.5 orb-small-medium text-orb-secondary transition-colors hover:border-orb-ink hover:text-orb-ink focus:outline-none">
-            <IconPlus size={12} /> Add an address
-          </button>
-        </div>
-      </div>
 
       <div className="border-t border-orb-hairline px-4 py-3.5 lg:px-7">
         <p className="orb-small text-orb-secondary">Emails sent by actions, like the price guide, use the same sender. Change them in Actions.</p>

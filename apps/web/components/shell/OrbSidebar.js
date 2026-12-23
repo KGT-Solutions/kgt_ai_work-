@@ -51,10 +51,6 @@ const NAV = [
   }
 ];
 
-const DEFAULT_WORKSPACES = [
-  { id: 'sanvi', initials: 'SF', name: 'Sanvi Fertility & IVF', meta: 'Pune · 3 branches' },
-  { id: 'bloom', initials: 'BL', name: 'Bloom Dental Care', meta: 'Mumbai · 1 branch' }
-];
 const DEFAULT_USER = { initials: 'ND', name: 'Nikita Deshpande', role: 'Marketing head' };
 
 // Turn the useSession() shape ({ name, email }) into the account-row shape the
@@ -126,7 +122,7 @@ function NavItem({ item, active, onSelect }) {
   return <button type="button" onClick={() => onSelect(item.key)} aria-current={active ? 'page' : undefined} className={cls}>{inner}</button>;
 }
 
-export default function OrbSidebar({ workspaces = DEFAULT_WORKSPACES, user: userProp, status }) {
+export default function OrbSidebar({ user: userProp }) {
   const router = useRouter();
   const pathname = router?.pathname || '';
   // Live client session when rendered under orbLayout; null on bare/preview use.
@@ -134,11 +130,8 @@ export default function OrbSidebar({ workspaces = DEFAULT_WORKSPACES, user: user
   const session = useSession();
   const user = userProp || sessionToUser(session) || DEFAULT_USER;
   const [active, setActive] = useState('overview');
-  const [workspace, setWorkspace] = useState(workspaces[0]);
-  const [showStatus, setShowStatus] = useState(true);
   // Linked items are active by route; others by in-page selection state.
   const isActive = (item) => (item.href ? pathname === item.href || pathname.startsWith(`${item.href}/`) : active === item.key);
-  const liveStatus = status || { state: 'Live', note: 'Widget seen 4 min ago on sanvifertility.in' };
 
   // Mirrors OrbSessionProvider's auth: drop the client token and return to
   // sign-in. The provider does the same on a rejected session.
@@ -150,41 +143,12 @@ export default function OrbSidebar({ workspaces = DEFAULT_WORKSPACES, user: user
 
   return (
     <div className="flex h-full w-[232px] flex-col border-r border-orb-hairline bg-orb-base pb-3 pl-4 pt-3.5">
-      {/* Fixed top: lockup + workspace switcher — pinned, never scroll */}
+      {/* Fixed top: lockup — pinned, never scroll */}
       <div className="flex shrink-0 flex-col gap-3.5 pb-2 pr-3">
         {/* Lockup */}
         <div className="flex h-9 items-center pl-1">
           <OrbLockup />
         </div>
-
-        {/* Clinic / workspace switcher — Headless UI Menu */}
-        <Menu as="div" className="w-full">
-          <MenuButton className="flex w-full items-center gap-2.5 rounded-[10px] bg-orb-white p-2 text-left shadow-orb-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-orb-ink orb-small-strong text-orb-white">{workspace.initials}</span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate orb-heading text-orb-ink">{workspace.name}</span>
-              <span className="block truncate orb-small text-orb-secondary">{workspace.meta}</span>
-            </span>
-            <img src="/orb-sidebar/ic-chevron.svg" alt="" width={14} height={14} className="shrink-0" aria-hidden="true" />
-          </MenuButton>
-          <MenuItems anchor="bottom start" className="z-30 w-[var(--button-width)] rounded-[10px] bg-orb-white p-1 shadow-orb-pop [--anchor-gap:4px] focus:outline-none">
-            {workspaces.map((w) => (
-              <MenuItem key={w.id}>
-                <button
-                  type="button"
-                  onClick={() => setWorkspace(w)}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left data-[focus]:bg-orb-subtle"
-                >
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-orb-ink orb-small-strong text-orb-white">{w.initials}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate orb-body-strong text-orb-ink">{w.name}</span>
-                    <span className="block truncate orb-small text-orb-secondary">{w.meta}</span>
-                  </span>
-                </button>
-              </MenuItem>
-            ))}
-          </MenuItems>
-        </Menu>
       </div>
 
       {/* Scrollable region: nav only. Scrolls when it overflows; the fixed top
@@ -202,33 +166,8 @@ export default function OrbSidebar({ workspaces = DEFAULT_WORKSPACES, user: user
         </nav>
       </div>
 
-      {/* Fixed bottom: Orb status card + account row — pinned, never scroll */}
+      {/* Fixed bottom: account row — pinned, never scroll */}
       <div className="flex shrink-0 flex-col gap-3.5 pr-3 pt-3.5">
-        {/* Orb status card — dismissible */}
-        {showStatus && (
-          <div className="w-full rounded-[10px] bg-orb-white p-3 shadow-[0_0_0_1px_rgba(32,32,32,0.08)]">
-            <div className="flex items-center gap-2">
-              <OrbMark />
-              <span className="orb-heading text-orb-ink">Orb</span>
-              <span className="ml-auto flex items-center gap-1.5">
-                <span className="size-1.5 rounded-[3px] bg-orb-ink" />
-                <span className="orb-small-medium text-orb-secondary">{liveStatus.state}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowStatus(false)}
-                aria-label="Dismiss"
-                className="-mr-1 flex size-5 shrink-0 items-center justify-center rounded-md text-orb-secondary transition-colors hover:bg-orb-subtle hover:text-orb-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink"
-              >
-                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-                  <path d="M4 4l8 8M12 4l-8 8" />
-                </svg>
-              </button>
-            </div>
-            <p className="mt-2.5 w-[180px] orb-small text-orb-secondary">{liveStatus.note}</p>
-          </div>
-        )}
-
         {/* Account row — Headless UI Menu */}
         <Menu as="div" className="relative w-full">
           <MenuButton className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-orb-white/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-orb-ink">
