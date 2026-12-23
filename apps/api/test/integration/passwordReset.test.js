@@ -49,7 +49,7 @@ before(() => {
     const hit = (where.email && where.email === user.email) || (where.id && where.id === user.id);
     return hit ? { ...user, tenant: TENANT } : null;
   };
-  prisma.tenantUser.update = async ({ data }) => Object.assign(user, data);
+  prisma.tenantUser.update = async ({ data }) => ({ ...Object.assign(user, data), tenant: TENANT });
   prisma.passwordResetCode.create = async ({ data }) => {
     const row = { id: `c${codes.length + 1}`, attempts: 0, usedAt: null, createdAt: new Date(), ...data };
     codes.push(row);
@@ -113,7 +113,7 @@ describe('forgot password -> reset with the code', () => {
 
     const requested = await forgot(` ${user.email.toUpperCase()} `);
     assert.equal(requested.status, 200);
-    assert.deepEqual(requested.body, { ok: true, email: user.email, expiresInSeconds: 600, resendInSeconds: 60 });
+    assert.deepEqual(requested.body, { ok: true, email: user.email, expiresInSeconds: 600, resendInSeconds: 60, attemptsLeft: 5 });
     assert.equal(sent.length, 1);
     const code = codeFromMail();
     assert.match(code, /^\d{6}$/);
@@ -122,7 +122,15 @@ describe('forgot password -> reset with the code', () => {
     assert.ok(codes[0].expiresAt - Date.now() <= 10 * 60 * 1000 && codes[0].expiresAt - Date.now() > 9 * 60 * 1000, 'expires in 10 minutes');
 
     const done = await reset(code);
-    assert.deepEqual([done.status, done.body], [200, { ok: true }]);
+    // The reset signs the user in, with the same body as login.
+    assert.equal(done.status, 200);
+    assert.equal(done.body.ok, true);
+    assert.equal(done.body.signedIn, true);
+    assert.deepEqual(done.body.user, { id: user.id, email: user.email, name: user.name });
+    assert.equal(done.body.tenant.id, TENANT.id);
+    assert.equal(typeof done.body.token, 'string');
+    const fresh = await fetch(`${base}/client/me`, { headers: { authorization: `Bearer ${done.body.token}` } });
+    assert.equal(fresh.status, 200, 'the session from the reset is valid');
     assert.ok(verifyPassword(NEW_PASSWORD, user.passwordHash));
     assert.ok(!verifyPassword(OLD_PASSWORD, user.passwordHash));
     assert.ok(!user.passwordHash.includes(NEW_PASSWORD));
@@ -164,11 +172,17 @@ describe('forgot password -> reset with the code', () => {
     await forgot();
     const code = codeFromMail();
     const results = await Promise.all(Array.from({ length: 12 }, () => reset(wrong(code))));
-    // A guess that was actually compared reports attemptsLeft; one refused before comparing doesn't.
-    const compared = results.filter((r) => 'attemptsLeft' in r.body).length;
-    assert.equal(codes[0].attempts, 5);
-    assert.equal(compared, 5, `exactly 5 guesses may be compared, got ${compared}`);
-    assert.equal(results.length - compared, 7);
+    // The atomic claim (attempts < 5) lets exactly 5 guesses be compared; every
+    // other one is refused before comparing. Both kinds of refusal say
+    // attemptsLeft: 0, so the counter on the code is the proof.
+    assert.equal(codes[0].attempts, 5, 'exactly 5 guesses may be compared');
+    // A compared guess reports the tries really left after it, never more.
+    const withTriesLeft = results.filter((r) => r.status === 400);
+    assert.ok(withTriesLeft.length <= 4);
+    for (const r of withTriesLeft) assert.ok(r.body.attemptsLeft >= 1 && r.body.attemptsLeft <= 4);
+    const refused = results.filter((r) => r.status === 429 && r.body.attemptsLeft === 0);
+    assert.equal(withTriesLeft.length + refused.length, 12);
+    assert.ok(refused.length >= 8, 'at least the 7 never compared, plus the guess that used the last try');
   });
 
   test('an expired code is refused', async () => {

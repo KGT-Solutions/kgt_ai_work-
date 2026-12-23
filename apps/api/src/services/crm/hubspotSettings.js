@@ -1,11 +1,13 @@
 const defaultPrisma = require('../../lib/prisma');
 const { logger } = require('../../lib/logger');
-const { encrypt } = require('../../utils/encryption');
-const { signToken, verifyToken } = require('../../utils/authTokens');
 const {
-  CrmError, isHubspotConfigured, authorizeUrl, exchangeCode, getAccessToken, fetchAccountInfo
+  CrmError, verifyPrivateAppToken, REQUIRED_TOKEN_SCOPES
 } = require('./hubspotAuth');
 const { crmSyncEnabled } = require('./zohoSync');
+const { encryptionConfigured } = require('../../utils/encryption');
+const {
+  seal, assertCanSeal, credentialHint, connectionView, verifiedData
+} = require('../shared/byokCredentials');
 
 // The dashboard's HubSpot CRM section talks to this service through the workspace
 // router — the HubSpot counterpart of crmSettings.js. It owns connecting /
@@ -20,9 +22,10 @@ const LOG_FIELDS = { id: true, operation: true, direction: true, status: true, c
 
 /**
  * Connection status + recent sync activity for a tenant's HubSpot link. Never
- * exposes tokens; `connected` means a usable (refresh-token-bearing) HubSpot
- * integration is on file. `blockedBy` names another CRM that holds the single
- * per-tenant slot, so the UI can explain why connecting is disabled.
+ * exposes tokens; `connected` means the company's own Private App token is on
+ * file (an old KGT-app row reads as needing a reconnect). `blockedBy` names
+ * another CRM that holds the single per-tenant slot, so the UI can explain why
+ * connecting is disabled.
  */
 async function getHubspotStatus(tenantId, { prisma = defaultPrisma } = {}) {
   const integration = await prisma.tenantCRMIntegration.findUnique({ where: { tenantId } }).catch(() => null);
@@ -36,15 +39,21 @@ async function getHubspotStatus(tenantId, { prisma = defaultPrisma } = {}) {
     });
   } catch { /* table may be empty / unavailable — status still renders */ }
 
+  const row = isHubspot ? integration : null;
+  // The company's own token; an old KGT-app row (refresh token) shows as "reconnect".
+  const hasCredential = !!(row && (row.authMode === 'token' ? row.accessToken : row.refreshToken));
+  const view = connectionView(row, { hasCredential });
+
   return {
     provider: 'HUBSPOT',
-    configured: isHubspotConfigured(),        // the platform OAuth app is set up
+    // Connecting needs nothing from KGT but the ability to store keys encrypted.
+    configured: encryptionConfigured(),
     syncEnabled: crmSyncEnabled(),            // outbound sync flag is on
-    connected: !!(isHubspot && integration.refreshToken),
-    isEnabled: isHubspot ? integration.isEnabled : false,
-    portalId: isHubspot ? integration.portalId || null : null,
-    tokenExpiry: isHubspot ? integration.tokenExpiry || null : null,
-    connectedAt: isHubspot ? integration.updatedAt || null : null,
+    ...view,                                  // status, connected, authMode, accountLabel, credentialHint, lastVerifiedAt, lastError, needsReconnect
+    isEnabled: row ? row.isEnabled : false,
+    portalId: row ? row.portalId || null : null,
+    connectedAt: row ? row.updatedAt || null : null,
+    requiredScopes: REQUIRED_TOKEN_SCOPES,    // what the setup steps tell the company to tick
     // Another CRM occupies the single per-tenant slot.
     blockedBy: integration && !isHubspot ? integration.provider : null,
     recentLogs
@@ -52,95 +61,67 @@ async function getHubspotStatus(tenantId, { prisma = defaultPrisma } = {}) {
 }
 
 /**
- * Start the OAuth flow: hand back the HubSpot consent URL for the browser to
- * open. A signed `state` binds the eventual callback to this tenant.
- * @returns {Promise<{ authUrl: string }>}
+ * Connect HubSpot with the company's OWN Private App access token (BYOK). The
+ * token is checked with HubSpot first (live, which account, can read contacts,
+ * and — when HubSpot reports scopes — can write them); only then is it stored,
+ * encrypted. Nothing about the token is returned except its last 4 characters.
+ * Pasting a new token while connected replaces the old one (rotation).
+ *
+ * @returns {Promise<object>} the same shape as getHubspotStatus
+ * @throws {CredentialError} bad/rejected token, in plain words
+ * @throws {CrmError} 409 when another CRM holds the workspace's single CRM slot
  */
-async function beginConnect({ tenantId, redirectUri }, { prisma = defaultPrisma } = {}) {
-  if (!isHubspotConfigured()) throw new CrmError('HubSpot is not configured on this server yet.', 503);
+async function connectWithToken({ tenantId, token }, { prisma = defaultPrisma, fetchImpl } = {}) {
+  assertCanSeal(); // refuse before calling HubSpot if the key could not be stored safely
 
-  // One CRM per tenant: refuse if a different provider already holds the slot.
-  const existing = await prisma.tenantCRMIntegration.findUnique({ where: { tenantId } }).catch(() => null);
+  const existing = await prisma.tenantCRMIntegration.findUnique({ where: { tenantId } });
   if (existing && existing.provider !== 'HUBSPOT') {
-    throw new CrmError(`Disconnect ${existing.provider} first — a workspace can connect one CRM at a time.`, 409);
+    throw new CrmError(`Disconnect ${existing.provider === 'ZOHO' ? 'Zoho CRM' : existing.provider} first — a workspace can connect one CRM at a time.`, 409, { code: 'crm_slot_taken' });
   }
 
-  const state = signToken('hubspot_oauth', { tenantId });
-  return { authUrl: authorizeUrl({ redirectUri, state }) };
-}
+  const verified = await verifyPrivateAppToken({ token, fetchImpl });
 
-/**
- * Finish the OAuth flow from the callback: verify state, exchange the code, read
- * the portal id and store the encrypted tokens. Returns the tenant id so the
- * callback can log it. Rolls nothing back on a portal-info hiccup — the portal id
- * is best-effort and the connection is still usable without it.
- * @returns {Promise<{ tenantId: string, portalId: string|null }>}
- */
-async function completeConnect({ state, code, redirectUri }, { prisma = defaultPrisma, fetchImpl } = {}) {
-  const claims = verifyToken(state, 'hubspot_oauth');
-  if (!claims) throw new CrmError('The connection link expired or is invalid. Start again from the dashboard.', 400);
-  const { tenantId } = claims;
-
-  // Guard the single CRM slot again at completion (state could outlive a Zoho connect).
-  const existing = await prisma.tenantCRMIntegration.findUnique({ where: { tenantId } }).catch(() => null);
-  if (existing && existing.provider !== 'HUBSPOT') {
-    throw new CrmError(`Disconnect ${existing.provider} first — a workspace can connect one CRM at a time.`, 409);
-  }
-
-  const tokens = await exchangeCode({ code, redirectUri, fetchImpl });
-
-  let portalId = null;
-  try {
-    ({ portalId } = await fetchAccountInfo({ accessToken: tokens.accessToken, fetchImpl }));
-  } catch (err) {
-    logger.warn(`[crm] could not read HubSpot portal id at connect (tenant ${tenantId}): ${err.message}`);
-  }
-
+  const data = {
+    provider: 'HUBSPOT',
+    authMode: 'token',
+    isEnabled: true,
+    portalId: verified.portalId,
+    accessToken: seal(verified.token),
+    // A Private App token does not expire and has no refresh token or client.
+    refreshToken: null, tokenExpiry: null, clientId: null, clientSecret: null,
+    credentialHint: credentialHint(verified.token),
+    accountLabel: `HubSpot account ${verified.portalId}`,
+    ...verifiedData()
+  };
   await prisma.tenantCRMIntegration.upsert({
     where: { tenantId },
-    update: {
-      provider: 'HUBSPOT', isEnabled: true, portalId,
-      accessToken: encrypt(tokens.accessToken),
-      refreshToken: encrypt(tokens.refreshToken),
-      tokenExpiry: tokens.tokenExpiry
-    },
-    create: {
-      tenantId, provider: 'HUBSPOT', isEnabled: true, portalId, fieldMapping: {},
-      accessToken: encrypt(tokens.accessToken),
-      refreshToken: encrypt(tokens.refreshToken),
-      tokenExpiry: tokens.tokenExpiry
-    }
+    update: data,
+    create: { tenantId, fieldMapping: {}, ...data }
   });
-  return { tenantId, portalId };
-}
-
-/** Remove a tenant's HubSpot connection. Idempotent; never touches a Zoho link. */
-async function disconnect(tenantId, { prisma = defaultPrisma } = {}) {
-  await prisma.tenantCRMIntegration.deleteMany({ where: { tenantId, provider: 'HUBSPOT' } });
-  return { connected: false };
+  logger.info('[crm] HubSpot connected with the company\'s own token', { tenantId, portalId: verified.portalId });
+  return getHubspotStatus(tenantId, { prisma });
 }
 
 /**
- * Resolve a HubSpot portalId to its tenant id (for inbound webhooks). Returns
- * null when no tenant has that portal connected. Never throws.
+ * Remove a tenant's HubSpot connection: the row — and with it the sealed token —
+ * is deleted, so KGT keeps nothing. Idempotent; never touches a Zoho link. A
+ * Private App token cannot be revoked by KGT; the company deletes or rotates the
+ * app in HubSpot if it wants the token itself dead (the reply says so).
  */
-async function tenantIdForPortal(portalId, { prisma = defaultPrisma } = {}) {
-  if (!portalId) return null;
-  try {
-    const row = await prisma.tenantCRMIntegration.findFirst({
-      where: { provider: 'HUBSPOT', portalId: String(portalId) }, select: { tenantId: true }
-    });
-    return row?.tenantId || null;
-  } catch {
-    return null;
-  }
+async function disconnect(tenantId, { prisma = defaultPrisma } = {}) {
+  const { count } = await prisma.tenantCRMIntegration.deleteMany({ where: { tenantId, provider: 'HUBSPOT' } });
+  if (count) logger.info('[crm] HubSpot disconnected', { tenantId });
+  return {
+    connected: false,
+    status: 'not_connected',
+    note: count
+      ? 'KGT has deleted its copy of your HubSpot token. To switch the token off in HubSpot too, rotate it or delete the Private App there.'
+      : null
+  };
 }
 
 module.exports = {
   getHubspotStatus,
-  beginConnect,
-  completeConnect,
-  disconnect,
-  tenantIdForPortal,
-  getAccessToken
+  connectWithToken,
+  disconnect
 };

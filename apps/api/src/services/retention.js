@@ -76,13 +76,14 @@ function cutoffFor(retentionDays, now = Date.now()) {
 
 // A session is eligible when its last activity is before the cutoff. lastMessageAt
 // is the primary clock; brand-new sessions that never got a message fall back to
-// createdAt so an abandoned-at-open session is still covered.
+// startedAt so an abandoned-at-open session is still covered. (ChatSession has
+// no createdAt column: naming one made every purge, and the daily sweep, fail.)
 function eligibleWhere(tenantId, cutoff) {
   return {
     tenantId,
     OR: [
       { lastMessageAt: { lt: cutoff } },
-      { AND: [{ lastMessageAt: null }, { createdAt: { lt: cutoff } }] }
+      { AND: [{ lastMessageAt: null }, { startedAt: { lt: cutoff } }] }
     ]
   };
 }

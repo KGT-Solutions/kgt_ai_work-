@@ -44,10 +44,10 @@ for (const [name, createDriver] of Object.entries(DRIVERS)) {
       });
 
       test('hits older than the window stop counting — a sliding window, not a fixed quota', async () => {
-        assert.equal(await s.incrWindow('a', 40), 1);
-        assert.equal(await s.incrWindow('a', 40), 2);
-        await sleep(60);
-        assert.equal(await s.incrWindow('a', 40), 1, 'the earlier hits have aged out');
+        assert.equal(await s.incrWindow('a', 300), 1);
+        assert.equal(await s.incrWindow('a', 300), 2);
+        await sleep(400);
+        assert.equal(await s.incrWindow('a', 300), 1, 'the earlier hits have aged out');
       });
 
       test('countWindow reports without recording, so a peek cannot consume an allowance', async () => {
@@ -75,9 +75,9 @@ for (const [name, createDriver] of Object.entries(DRIVERS)) {
       });
 
       test('the claim lapses, so a holder that dies does not block the job for ever', async () => {
-        assert.equal(await s.claimOnce('job', 30), true);
-        await sleep(50);
-        assert.equal(await s.claimOnce('job', 30), true, 'an expired claim is re-claimable');
+        assert.equal(await s.claimOnce('job', 300), true);
+        await sleep(400);
+        assert.equal(await s.claimOnce('job', 300), true, 'an expired claim is re-claimable');
       });
 
       test('different keys are different claims', async () => {
@@ -97,9 +97,9 @@ for (const [name, createDriver] of Object.entries(DRIVERS)) {
       });
 
       test('a value expires after its TTL', async () => {
-        await s.set('k', 'v', 30);
+        await s.set('k', 'v', 300);
         assert.equal(await s.get('k'), 'v');
-        await sleep(50);
+        await sleep(400);
         assert.equal(await s.get('k'), null);
       });
 
@@ -108,6 +108,16 @@ for (const [name, createDriver] of Object.entries(DRIVERS)) {
         await s.del('k');
         assert.equal(await s.get('k'), null);
         await s.del('k');
+      });
+
+      test('del clears a key whatever it holds: a rate-limit window or a counter too', async () => {
+        await s.incrWindow('w', 60000);
+        await s.incrWindow('w', 60000);
+        await s.del('w');
+        assert.equal(await s.countWindow('w', 60000), 0);
+        await s.incr('c');
+        await s.del('c');
+        assert.equal(await s.number('c'), 0);
       });
 
       test('set overwrites', async () => {

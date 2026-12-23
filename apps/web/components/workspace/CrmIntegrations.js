@@ -1,220 +1,185 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'next/router';
-import { Badge, Button, Card, CardHeader, Field, Select, Spinner, cx } from '../ui';
+import { Button, Card, CardHeader, Field, Spinner } from '../ui';
 import { useToast } from '../ui/toast';
+import {
+  ActivityList, ConnectionSummary, CopyValue, FormError, Notice, RegionSelect, SecretInput, StatusBadge, Steps, TextInput,
+  publicUrl, regionConsoleUrl, useFormError
+} from './integrationKit';
 
-// CRM Integrations: connect a tenant's Zoho CRM so captured leads mirror into
-// it and sales-rep status changes mirror back. The browser never sees OAuth
-// tokens — "Connect" sends the user to Zoho's consent screen (authUrl from the
-// API), and the backend callback stores the tokens and redirects back here
-// with ?crm=connected|error, which this page turns into a toast.
+// Zoho CRM, bring your own key: the company creates a Self Client in ITS OWN
+// Zoho API Console and pastes its Client ID, Client Secret and a one-time code.
+// KGT exchanges the code with Zoho once, stores the result encrypted for this
+// company only and never shows it again. Captured leads become Zoho Leads;
+// status changes come back through the company's own webhook address. One CRM
+// per workspace, so Connect is disabled while HubSpot holds the slot.
 
-// Zoho data centres, labelled for the selector. India leads because most of
-// our tenants are on zoho.in — picking the wrong DC makes every API call fail.
-const REGION_LABELS = {
-  in: 'India (.in)',
-  com: 'Global (.com)',
-  eu: 'Europe (.eu)',
-  au: 'Australia (.au)',
-  jp: 'Japan (.jp)',
-  ca: 'Canada (.ca)',
-  sa: 'Saudi Arabia (.sa)'
-};
+const BLANK = { clientId: '', clientSecret: '', code: '' };
 
-const LOG_TONE = { SUCCESS: 'success', FAILED: 'danger', RETRYING: 'warning', PENDING: 'neutral' };
-const OP_LABEL = { 'lead.upsert': 'Lead synced', 'note.attach': 'Note attached', 'webhook.status': 'Status update' };
-
-function timeAgo(value) {
-  const then = new Date(value).getTime();
-  if (!Number.isFinite(then)) return '';
-  const s = Math.max(1, Math.round((Date.now() - then) / 1000));
-  if (s < 60) return `${s}s ago`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return new Date(value).toLocaleDateString();
-}
-
-function SyncLogRow({ log }) {
-  return (
-    <li className="flex items-center justify-between gap-3 py-2.5">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <Badge tone={LOG_TONE[log.status] || 'neutral'}>{log.status}</Badge>
-        <div className="min-w-0">
-          <p className="truncate text-[13px] text-fg-2">
-            {OP_LABEL[log.operation] || log.operation}
-            <span className="text-fg-3"> · {log.direction === 'inbound' ? 'from Zoho' : 'to Zoho'}</span>
-          </p>
-          {log.status === 'FAILED' && log.error?.message && (
-            <p className="truncate text-[11.5px] text-rose-300/90">{log.error.message}</p>
-          )}
-        </div>
-      </div>
-      <span className="shrink-0 text-[11.5px] text-fg-3">{timeAgo(log.createdAt)}</span>
-    </li>
-  );
-}
-
-export default function CrmIntegrations({ ws }) {
+export default function CrmIntegrations({ ws, onChange, refreshKey }) {
   const toast = useToast();
-  const router = useRouter();
   const [status, setStatus] = useState(null);
-  const [region, setRegion] = useState('in');
   const [loading, setLoading] = useState(true);
-  const [connecting, setConnecting] = useState(false);
-  const [disconnecting, setDisconnecting] = useState(false);
+  const [region, setRegion] = useState('in');
+  const [form, setForm] = useState(BLANK);
+  const [formOpen, setFormOpen] = useState(false);
+  const [busy, setBusy] = useState(null);
+  const [note, setNote] = useState(null);
+  const [activityKey, setActivityKey] = useState(0);
+  const { error, fail, clear, bad } = useFormError();
 
-  const load = useCallback(async ({ silent } = {}) => {
-    if (!silent) setLoading(true);
+  const load = useCallback(async () => {
     try {
       const s = await ws.getCrmStatus();
       setStatus(s);
-      setRegion(s.region || 'in');
+      if (s.region) setRegion(s.region);
     } catch (e) {
       toast.error(e.message);
     } finally {
       setLoading(false);
     }
   }, [ws, toast]);
+  // refreshKey: another card changed something (e.g. took the one CRM slot).
+  useEffect(() => { load(); }, [load, refreshKey]);
 
-  useEffect(() => { load(); }, [load]);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  // Local activity reloads after every attempt; the page hears only of successes.
+  const changed = () => setActivityKey((k) => k + 1);
 
-  // The OAuth callback redirects back with ?crm=connected|error. Show the
-  // outcome, refresh status, then strip the query so a reload doesn't repeat it.
-  useEffect(() => {
-    if (!router.isReady) return;
-    const { crm, reason } = router.query;
-    if (crm !== 'connected' && crm !== 'error') return;
-    if (crm === 'connected') { toast.success('Zoho CRM connected.'); load({ silent: true }); }
-    else toast.error(`Couldn't connect Zoho CRM${reason ? ` (${reason})` : ''}. Please try again.`);
-    router.replace('/dashboard/integrations', undefined, { shallow: true });
-  }, [router.isReady, router.query.crm]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const connect = async () => {
-    setConnecting(true);
+  const connect = async (e) => {
+    e?.preventDefault();
+    setBusy('connect');
+    clear();
+    setNote(null);
     try {
-      const r = await ws.connectCrm(region);
-      if (r?.authUrl) {
-        window.location.href = r.authUrl; // leave the SPA for Zoho's consent screen
-        return; // keep the spinner while the browser navigates away
-      }
-      // Server-managed (Self Client): connected in place, no redirect.
-      toast.success('Zoho CRM connected.');
-      await load({ silent: true });
-    } catch (e) {
-      toast.error(e.message);
+      const s = await ws.connectCrm({ clientId: form.clientId.trim(), clientSecret: form.clientSecret.trim(), code: form.code.trim(), region });
+      setStatus(s);
+      setForm(BLANK);
+      setFormOpen(false);
+      toast.success(`Zoho CRM connected${s.accountLabel ? ` to ${s.accountLabel}` : ''}.`);
+      onChange?.();
+    } catch (err) {
+      fail(err);
     } finally {
-      // Only reset here for the in-place path; the redirect path has navigated away.
-      setConnecting(false);
+      setBusy(null);
+      changed();
     }
   };
 
   const disconnect = async () => {
-    setDisconnecting(true);
+    setBusy('disconnect');
     try {
-      await ws.disconnectCrm();
+      const r = await ws.disconnectCrm();
       toast.success('Zoho CRM disconnected.');
-      await load({ silent: true });
-    } catch (e) {
-      toast.error(e.message);
+      onChange?.();
+      setNote(r?.note || null);
+      await load();
+    } catch (err) {
+      toast.error(err.message);
     } finally {
-      setDisconnecting(false);
+      setBusy(null);
+      changed();
     }
   };
 
   if (loading) {
-    return <Card className="flex items-center gap-2 p-6 text-sm text-fg-3"><Spinner className="h-4 w-4" />Loading integrations…</Card>;
+    return <Card className="flex items-center gap-2 p-6 text-sm text-fg-3"><Spinner className="h-4 w-4" />Loading Zoho CRM…</Card>;
   }
 
   const connected = !!status?.connected;
-  const serverManaged = !!status?.serverManaged;
-  const regions = status?.regions?.length ? status.regions : Object.keys(REGION_LABELS);
-  const logs = status?.recentLogs || [];
-  // The region is fixed by the server when it's server-managed, or once connected.
-  const regionLocked = connected || serverManaged;
+  const blockedBy = status?.blockedBy || null;
+  const showForm = !connected || formOpen;
+  const consoleUrl = regionConsoleUrl(status, region);
+  const webhook = publicUrl(status?.statusWebhookPath);
+  const ready = form.clientId.trim() && form.clientSecret.trim() && form.code.trim();
 
   return (
     <Card className="overflow-hidden">
       <CardHeader
         title="Zoho CRM"
-        description="Sync captured leads into Zoho and keep lead statuses in step with your sales team — in both directions."
+        description="Captured leads become Zoho Leads, and lead status changes in Zoho come back here. Uses a Self Client from your own Zoho account."
         icon={<span className="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold text-white" style={{ backgroundColor: '#E42527' }}>Z</span>}
-        action={
-          <Badge tone={connected ? 'success' : 'neutral'} dot>
-            {connected ? 'Connected' : 'Not connected'}
-          </Badge>
-        }
+        action={<StatusBadge status={status} />}
       />
 
-      <div className="p-5 sm:p-6">
-        {/* Server-side OAuth app not configured: connecting can't work yet. */}
-        {status && !status.configured && (
-          <div className="mb-5 rounded-xl border border-amber-400/25 bg-amber-400/[0.07] px-4 py-3 text-[13px] leading-relaxed text-amber-100">
-            Zoho isn't set up on this server yet. Ask your KGT administrator to configure the Zoho OAuth app, then connect from here.
-          </div>
+      <div className="space-y-5 p-5 sm:p-6">
+        {!connected && blockedBy && (
+          <Notice>HubSpot is connected. A workspace uses one CRM at a time — disconnect HubSpot first to use Zoho CRM.</Notice>
         )}
-        {/* Linked, but outbound sync is globally off. */}
-        {connected && status && !status.syncEnabled && (
-          <div className="mb-5 rounded-xl border border-brand-400/25 bg-brand-400/[0.06] px-4 py-3 text-[13px] leading-relaxed text-brand-100">
-            Connected. Automatic lead sync is currently turned off platform-wide — inbound status updates still apply, and outbound sync starts as soon as it's enabled.
+        {connected && status?.syncEnabled === false && (
+          <Notice>Connected. Sending leads is switched off on this server right now; status changes from Zoho still apply.</Notice>
+        )}
+        {note && <Notice>{note}</Notice>}
+
+        <ConnectionSummary status={status}>
+          {status?.regionLabel && <p>Data centre: {status.regionLabel}</p>}
+        </ConnectionSummary>
+
+        {connected && (
+          <div className="flex flex-wrap gap-2">
+            {!formOpen && <Button variant="secondary" onClick={() => { clear(); setFormOpen(true); }}>Reconnect with a new code</Button>}
+            <Button variant="danger" onClick={disconnect} loading={busy === 'disconnect'} disabled={!!busy}>Disconnect</Button>
           </div>
         )}
 
-        <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr),auto] sm:items-end">
-          <Field
-            label="Zoho data centre (region)"
-            htmlFor="crm-region"
-            hint={serverManaged
-              ? 'Set by your server configuration — the account is linked to this data centre.'
-              : 'Match the domain where your Zoho account lives, e.g. zoho.in for Indian accounts.'}>
-            <Select
-              id="crm-region"
-              value={region}
-              disabled={regionLocked}
-              onChange={(e) => setRegion(e.target.value)}
-              className="sm:max-w-xs">
-              {regions.map((r) => <option key={r} value={r}>{REGION_LABELS[r] || r}</option>)}
-            </Select>
-          </Field>
+        {showForm && !blockedBy && (
+          <form onSubmit={connect} className="space-y-4 rounded-xl border border-white/[0.07] bg-white/[0.015] p-4">
+            <Field label="Zoho data centre" htmlFor="crm-region" hint="The one in your Zoho address, e.g. zoho.in means India.">
+              <RegionSelect id="crm-region" value={region} onChange={(e) => setRegion(e.target.value)}
+                options={status?.regionOptions} regions={status?.regions} invalid={bad('region')} disabled={busy === 'connect'} />
+            </Field>
 
-          <div className="flex items-center gap-3">
-            {connected ? (
-              <Button variant="secondary" onClick={disconnect} loading={disconnecting} disabled={disconnecting}>
-                {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+            <div>
+              <p className="mb-2 text-[13px] font-medium text-fg">Set up in Zoho (about 3 minutes)</p>
+              <Steps steps={[
+                <>Open the <a className="text-brand-300 hover:underline" href={consoleUrl} target="_blank" rel="noreferrer">Zoho API Console</a>, click <b>Add Client</b> (or <b>Get Started</b>), choose <b>Self Client</b> → <b>Create</b> → <b>OK</b>.</>,
+                <>On the <b>Client Secret</b> tab copy the <b>Client ID</b> and <b>Client Secret</b> into the boxes below.</>,
+                <>On the <b>Generate Code</b> tab paste the scope below, choose <b>{status?.codeDuration || '10 minutes'}</b>, description <b>KGT Orb</b>, click <b>Create</b>, pick your CRM portal and copy the code.</>,
+                <>Paste the code below and click <b>Connect</b> within {status?.codeDuration || '10 minutes'}.</>
+              ]} />
+            </div>
+            <CopyValue label="Scope (paste into Zoho exactly)" value={status?.scopeString} />
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Client ID" htmlFor="crm-cid">
+                <TextInput id="crm-cid" value={form.clientId} onChange={set('clientId')} placeholder="1000.…" invalid={bad('clientId')} disabled={busy === 'connect'} />
+              </Field>
+              <Field label="Client Secret" htmlFor="crm-secret">
+                <SecretInput id="crm-secret" value={form.clientSecret} onChange={set('clientSecret')} placeholder="••••••••" invalid={bad('clientSecret')} disabled={busy === 'connect'} />
+              </Field>
+            </div>
+            <Field label="Code" htmlFor="crm-code" hint="Works once and only for a few minutes. If it expires, generate a new one.">
+              <SecretInput id="crm-code" value={form.code} onChange={set('code')} placeholder="1000.…" invalid={bad('code')} disabled={busy === 'connect'} />
+            </Field>
+
+            <FormError error={error}>
+              {(error?.code === 'code_expired' || error?.code === 'no_refresh_token') && (
+                <> <a className="font-medium underline" href={consoleUrl} target="_blank" rel="noreferrer">Generate a new code</a>.</>
+              )}
+            </FormError>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" loading={busy === 'connect'} disabled={!ready || !!busy}>
+                {connected ? 'Reconnect' : 'Connect Zoho CRM'}
               </Button>
-            ) : (
-              <Button variant="primary" onClick={connect} loading={connecting} disabled={connecting || !status?.configured}>
-                {connecting ? 'Redirecting…' : 'Connect Zoho CRM'}
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {!connected && (
-          <p className="mt-4 text-[12.5px] leading-relaxed text-fg-3">
-            {serverManaged
-              ? 'This server has Zoho credentials ready — connecting links your workspace in one click. Tokens are stored encrypted and never shown in the dashboard.'
-              : "You'll be taken to Zoho to grant access, then returned here. Tokens are stored encrypted and are never shown in the dashboard."}
-          </p>
+              {connected && <Button variant="ghost" onClick={() => { setFormOpen(false); setForm(BLANK); clear(); }}>Cancel</Button>}
+            </div>
+            <p className="text-[12px] text-fg-3">Stored encrypted for your workspace only. KGT staff can't see or change it.</p>
+          </form>
         )}
 
-        {/* Recent sync activity */}
-        <div className="mt-7 border-t border-white/[0.06] pt-5">
-          <div className="flex items-center justify-between">
-            <h4 className="text-[13px] font-semibold text-fg">Recent sync activity</h4>
-            <button type="button" onClick={() => load({ silent: true })}
-              className="text-[12px] font-medium text-fg-3 transition hover:text-fg">Refresh</button>
+        {connected && webhook && (
+          <div className="space-y-2 border-t border-white/[0.06] pt-5">
+            <p className="text-[13px] font-medium text-fg">Optional: bring lead status changes back from Zoho</p>
+            <Steps steps={[
+              <>In Zoho CRM open <b>Setup → Automation → Actions → Webhooks → Configure Webhook</b>. Method <b>POST</b>, module <b>Leads</b>, URL below.</>,
+              <>Body parameters: <code>recordId</code> = Lead Id, <code>status</code> = Lead Status, <code>email</code> = Email.</>,
+              <>Add a <b>Workflow Rule</b> on Leads ("when Lead Status is updated") that calls this webhook.</>
+            ]} />
+            <CopyValue label="Webhook URL" value={webhook} secret hint="Unique to your workspace and works only for it. Keep it private." />
           </div>
-          {logs.length ? (
-            <ul className="mt-1 divide-y divide-white/[0.06]">
-              {logs.map((log) => <SyncLogRow key={log.id} log={log} />)}
-            </ul>
-          ) : (
-            <p className="mt-3 text-[13px] text-fg-3">
-              {connected ? 'No syncs yet. Activity appears here as leads are captured and statuses change.' : 'Connect your account to start syncing leads.'}
-            </p>
-          )}
+        )}
+
+        <div className="border-t border-white/[0.06] pt-5">
+          <ActivityList ws={ws} integration="zoho_crm" limit={5} title="Recent Zoho CRM activity" compact refreshKey={activityKey} />
         </div>
       </div>
     </Card>

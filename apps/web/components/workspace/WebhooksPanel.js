@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, Skeleton, cx } from '../ui';
 import { useToast } from '../ui/toast';
+import { defaultEventFor, eventsFor } from '../../lib/botPreferences';
 
 // Generic outbound webhooks (Feature 8, services/webhooks.js). Register HTTP
 // endpoints and subscribe each to one or more events; KGT POSTs a signed JSON
@@ -22,14 +23,15 @@ function fmtWhen(v) {
 
 const STATUS_TONE = { success: 'success', failed: 'danger' };
 
-export default function WebhooksPanel({ ws }) {
+// bots: the deployed bots; only their events are offered (lib/botPreferences.js).
+export default function WebhooksPanel({ ws, bots = ['support', 'sales'] }) {
   const toast = useToast();
   const [data, setData] = useState(null); // { webhooks, events, max }
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [url, setUrl] = useState('');
   const [desc, setDesc] = useState('');
-  const [events, setEvents] = useState(['lead.created']);
+  const [events, setEvents] = useState(() => defaultEventFor(bots));
   const [newSecret, setNewSecret] = useState(null); // { id, secret } shown once
   const [busyId, setBusyId] = useState(null);
   const [openLog, setOpenLog] = useState(null); // { webhookId, deliveries }
@@ -39,7 +41,7 @@ export default function WebhooksPanel({ ws }) {
   }, [ws, toast]);
   useEffect(() => { load(); }, [load]);
 
-  const allEvents = data?.events || Object.keys(EVENT_LABELS);
+  const allEvents = eventsFor(bots, data?.events || Object.keys(EVENT_LABELS));
   const atMax = data && data.webhooks.length >= (data.max || 20);
 
   const toggleEvent = (ev) => setEvents((cur) => (cur.includes(ev) ? cur.filter((e) => e !== ev) : [...cur, ev]));
@@ -51,7 +53,7 @@ export default function WebhooksPanel({ ws }) {
     try {
       const created = await ws.createWebhook({ url: url.trim(), events, description: desc.trim() });
       setNewSecret({ id: created.id, secret: created.secret });
-      setUrl(''); setDesc(''); setEvents(['lead.created']);
+      setUrl(''); setDesc(''); setEvents(defaultEventFor(bots));
       toast.success('Webhook created. Copy its signing secret now — it won’t be shown again.');
       await load();
     } catch (e) { toast.error(e.message); } finally { setCreating(false); }

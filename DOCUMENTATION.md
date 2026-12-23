@@ -423,7 +423,7 @@ Independently, `NODE_ENV=production` (always set by the Docker image) or `DEPLOY
 | Client login | 10 / 15 min / IP |
 | Password reset (`forgot-password`) | 5 / 15 min / IP · 3 / hour / address · 60 s cooldown |
 | Password reset (`reset-password`) | 20 / 15 min / IP · 5 attempts per code |
-| Chat (all channels) | 30 / 10 min / tenant (`TENANT_CHAT_RATE_LIMIT_*`) |
+| Chat (all channels) | 20 / min per visitor IP per company · 300 AI-answered turns / 10 min per company (`TENANT_CHAT_RATE_LIMIT_*`; per company with `chatRateLimitMax`; cached answers and small talk are free) |
 | Dashboard website import / FAQ refresh / readiness audit | 5 / 5 / 6 per hour per tenant |
 | Lead confirmation email | 1 / 24 h / address / tenant |
 
@@ -504,7 +504,7 @@ Copy `.env.docker.example` to `.env.docker`. The API container reads **only** th
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TENANT_CHAT_RATE_LIMIT_MAX` / `_WINDOW_MIN` | 30 / 10 | Chat requests per tenant per window |
+| `TENANT_CHAT_RATE_LIMIT_MAX` / `_WINDOW_MIN` | 300 / 10 | Default AI-answered chat turns per company per window (staff can set one company's own with `chatRateLimitMax`) |
 | `SIGNUP_RATE_LIMIT_MAX` | 3 | Signups per IP per hour |
 | `PREFLIGHT_AUDIT_RATE_LIMIT_MAX` | 12 | Wizard audits per IP per 10 min |
 | `CRAWLER_BROWSER_ENABLED` | true | Staff headless-browser import |
@@ -623,6 +623,8 @@ All bodies are JSON. Errors are `{ "error": "<message>" }` with an appropriate s
 | Usage | `GET /usage` · `GET /usage/daily?days=7..90` |
 
 **Staff** (`/api/v1/operator`, `/api/v1/tenants`): `POST /operator/login`, `GET /operator/me`; `GET/POST /tenants`, `GET/PATCH /tenants/:tenantId`, plus every workspace endpoint above under `/tenants/:tenantId`.
+
+*Per-company chat cap (for the admin screen).* `GET /tenants` and `GET /tenants/:tenantId` include `chatRateLimitMax` (the company's own cap, or `null` for the platform default) and `chatCap: { max, isDefault, windowMinutes }` (the cap in force). `PATCH /tenants/:tenantId { "chatRateLimitMax": 3000 }` sets it (a whole number from 1 to 100000); `{ "chatRateLimitMax": null }` puts it back on the default; anything else is a 400. It counts AI-answered chat turns only, across all of that company's visitors, per `windowMinutes`.
 
 ---
 

@@ -149,7 +149,9 @@
       formThanks: 'Thanks! Our team will be in touch shortly.', formRequired: 'Please fill in the required fields.',
       formError: 'Could not submit. Please try again.',
       // Lead-in shown above the card when the persistent button opens the form.
-      connectLead: 'Just share a few details and our team will get back to you.'
+      connectLead: 'Just share a few details and our team will get back to you.',
+      // A snippet for a bot this company doesn't run (/theme bots).
+      unavailable: 'This assistant isn’t available right now. Please contact the company directly.'
     },
     hi: {
       titleSupport: 'सहायता', titleSales: 'सेल्स से बात करें',
@@ -171,7 +173,8 @@
       formOptional: '(वैकल्पिक)', formSending: 'भेजा जा रहा है…',
       formThanks: 'धन्यवाद! हमारी टीम जल्द ही आपसे संपर्क करेगी।', formRequired: 'कृपया आवश्यक फ़ील्ड भरें।',
       formError: 'सबमिट नहीं हो सका। कृपया फिर कोशिश करें।',
-      connectLead: 'बस कुछ जानकारी भरिए, हमारी टीम आपसे संपर्क करेगी।'
+      connectLead: 'बस कुछ जानकारी भरिए, हमारी टीम आपसे संपर्क करेगी।',
+      unavailable: 'यह असिस्टेंट अभी उपलब्ध नहीं है। कृपया कंपनी से सीधे संपर्क करें।'
     }
   };
   function t(key) { return (STRINGS[lang] && STRINGS[lang][key]) || STRINGS.en[key] || ''; }
@@ -288,6 +291,7 @@
     'color:var(--kgt-head-text);font-family:inherit;font-size:12.5px;font-weight:600;padding:8px 12px;cursor:pointer;text-align:center;}' +
     '#' + ns + '-connect:hover{filter:brightness(.97);}' +
     '#' + ns + '-connect.hide{display:none;}' +
+    '#' + ns + '-panel.unavailable #' + ns + '-form,#' + ns + '-panel.unavailable #' + ns + '-connect,#' + ns + '-panel.unavailable #' + ns + '-tabs{display:none;}' +
     '#' + ns + '-body .kgtform{align-self:flex-start;width:100%;max-width:92%;border:1px solid #e2e8f0;border-radius:12px;' +
     'padding:12px;background:#fff;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;}' +
     '#' + ns + '-body .kgtform-title{align-self:flex-start;border:1px solid #cbd5e1;border-radius:8px;padding:5px 12px;' +
@@ -408,6 +412,9 @@
     '</div>';
 
   var byBotMessages = { support: [], sales: [] };
+  // Set when this widget's bot is not one the company deploys (/theme bots, or
+  // a 403 botUnavailable from the API): the panel shows a notice instead of chat.
+  var botUnavailable = false;
   // A single image staged for the next message (a base64 data URL), shared
   // across both bot tabs. Sent alongside the text and cleared once sent.
   var pendingImage = null;
@@ -453,6 +460,14 @@
     var body = panel.querySelector('#' + ns + '-body');
     var msgs = byBotMessages[botType];
     body.innerHTML = '';
+    // The snippet names a bot this company doesn't run: one notice, no chat.
+    if (botUnavailable) {
+      var note = document.createElement('div');
+      note.className = 'msg bot';
+      note.textContent = t('unavailable');
+      body.appendChild(note);
+      return;
+    }
     // Welcome / FAQ view: a prominent language picker above the greeting, so
     // the first thing a visitor can do is choose English or हिंदी.
     if (!msgs.length) {
@@ -762,7 +777,7 @@
 
   function setOpen(next) {
     open = next;
-    panel.className = open ? 'open' : '';
+    panel.className = (open ? 'open' : '') + (botUnavailable ? ' unavailable' : '');
     if (open) renderMessages();
   }
 
@@ -976,6 +991,7 @@
     })
       .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
       .then(function (result) {
+        if (result.data && result.data.botUnavailable) { setBotUnavailable(); return; }
         if (!result.ok) throw new Error((result.data && result.data.error) || t('s2sError'));
         var d = result.data;
         if (d.sessionId) sessionIds[sentBot] = d.sessionId;
@@ -1097,6 +1113,7 @@
         // A country-blocked visitor (guardrails) gets a 403: tear the widget
         // down so it can't be used from a blocked region.
         if (result.data && result.data.blocked === 'country') { teardown(); return; }
+        if (result.data && result.data.botUnavailable) { setBotUnavailable(); return; }
         if (!result.ok) throw new Error(result.data && result.data.error ? result.data.error : t('errorGeneric'));
         // The per-device rate limit returns a 200 whose answer IS the tenant's
         // limitMessage; render it like any reply. Only overwrite the session id
@@ -1252,6 +1269,43 @@
     if (powered) powered.className = show ? '' : 'hide';
   }
 
+  // The bots the company deploys (Tenant.botPreference, from /theme). A widget
+  // with tabs keeps only the deployed bot's — one bot left means no tabs, its
+  // title instead. A widget locked by data-bot to a bot the company doesn't run
+  // shows the "not available" notice; the API refuses that bot anyway. A /theme
+  // without the field (an older API) or a failed load changes nothing.
+  function applyDeployedBots(bots) {
+    if (!bots || typeof bots.length !== 'number') return;
+    var live = [];
+    for (var i = 0; i < bots.length; i++) if (BOT_LABELS[bots[i]]) live.push(bots[i]);
+    if (!live.length) return;
+    if (lockedBot) {
+      if (live.indexOf(lockedBot) === -1) setBotUnavailable();
+      return;
+    }
+    if (live.length !== 1) return;
+    botType = lockedBot = live[0];
+    launcher.setAttribute('aria-label', lockedBot === 'sales' ? 'Chat with sales' : 'Get support');
+    var tabs = panel.querySelector('#' + ns + '-tabs');
+    var sub = panel.querySelector('#' + ns + '-subhead');
+    if (tabs && tabs.parentNode) tabs.parentNode.removeChild(tabs);
+    if (sub && sub.parentNode) sub.parentNode.removeChild(sub);
+    var left = panel.querySelector('#' + ns + '-head-left');
+    if (left && !panel.querySelector('#' + ns + '-title')) {
+      var title = document.createElement('div');
+      title.id = ns + '-title';
+      left.appendChild(title);
+    }
+    applyStaticStrings();
+    renderMessages();
+  }
+
+  function setBotUnavailable() {
+    botUnavailable = true;
+    panel.className = (open ? 'open ' : '') + 'unavailable';
+    renderMessages();
+  }
+
   function applyTheme(data) {
     applyBotName(data && data.botName); // the name applies with or without a design
     // Plan-gated controls: shown only when the server says the feature is live.
@@ -1259,6 +1313,7 @@
     setVoiceInputEnabled(!!data && data.voiceInputEnabled === true); // mic button
     setSpeechToSpeechEnabled(!!data && data.speechToSpeechEnabled === true); // voice-conversation button
     applyBranding(!data || data.showBranding !== false); // the free "Powered by" strip; the AI notice is always shown
+    applyDeployedBots(data && data.bots);
     var th = data && data.theme;
     if (!th || typeof th !== 'object') return; // no design applied: keep the classic look
     var primary = hexOr(th.primaryColor, '#0f172a');

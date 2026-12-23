@@ -14,6 +14,7 @@ const { createIpRateLimiter } = require('../utils/ipRateLimit');
 const { publicTheme } = require('../services/branding');
 const { getGuardrails, defaults: guardrailDefaults, blockedCountry, deviceKey, isDeviceRateLimited, DEFAULT_LIMIT_MESSAGE } = require('../services/guardrails');
 const { featureAccess } = require('../services/featureAccess');
+const { botsFor } = require('../services/shared/botScope');
 
 // The widget pings once per page load; this only bounds the key lookup per
 // address (the row write is throttled separately). Generous, because an office
@@ -159,7 +160,12 @@ router.get('/:slug/theme', async (req, res) => {
   // widget shows/hides the attach, mic and voice-conversation controls on these;
   // the routes below enforce the real rule regardless of the widget.
   const access = featureAccess(req.tenant, req.guardrails);
+  // The bots this company deploys (Tenant.botPreference). A widget without
+  // data-bot shows only these; one locked to another bot says it isn't
+  // available. The chat, voice and form routes enforce the same rule.
+  const bots = botsFor(req.tenant.botPreference);
   res.json({
+    bots,
     ...theme,
     imagesEnabled: access.imageUpload, // kept as imagesEnabled for widget back-compat
     voiceInputEnabled: access.voiceInput,
@@ -264,7 +270,7 @@ router.post('/:slug/voice-chat', limitVisitor, admitVoiceChat, (req, res, next) 
     });
     res.json(out);
   } catch (err) {
-    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.extra || {}) });
     next(err);
   }
 });

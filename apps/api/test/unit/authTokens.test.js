@@ -35,6 +35,17 @@ describe('authTokens — operator and client sessions never stand in for each ot
     assert.equal(verifyToken(expired, 'client'), null);
   });
 
+  test('only HS256 is accepted: an unsigned "none" token or another algorithm is refused', () => {
+    const secret = process.env.JWT_SECRET || 'dev-secret-change-me';
+    const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ operatorId: 'o1', typ: 'operator', iat: now, exp: now + 600 })}.`;
+    assert.equal(verifyToken(unsigned, 'operator'), null, 'alg none');
+    const hs512 = jwt.sign({ operatorId: 'o1', typ: 'operator' }, secret, { algorithm: 'HS512' });
+    assert.equal(verifyToken(hs512, 'operator'), null, 'a different HMAC algorithm, even with the right secret');
+    assert.equal(JSON.parse(Buffer.from(signToken('client', { tenantUserId: 'u1' }).split('.')[0], 'base64url')).alg, 'HS256');
+  });
+
   test('unknown token types cannot be minted', () => {
     assert.throws(() => signToken('superuser', {}), /Unknown token type/);
   });

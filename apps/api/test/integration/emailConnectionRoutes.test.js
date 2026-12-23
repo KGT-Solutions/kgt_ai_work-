@@ -1,9 +1,5 @@
 process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'test-encryption-key-for-email';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
-process.env.GOOGLE_OAUTH_CLIENT_ID = 'g-client';
-process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'g-secret';
-process.env.MICROSOFT_OAUTH_CLIENT_ID = 'm-client';
-process.env.MICROSOFT_OAUTH_CLIENT_SECRET = 'm-secret';
 
 const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,20 +8,22 @@ const express = require('express');
 const prisma = require('../../src/lib/prisma');
 const workspaceRouter = require('../../src/routes/tenantWorkspace.routes');
 const emailOAuthRouter = require('../../src/routes/emailOAuth.routes');
-const { signToken } = require('../../src/utils/authTokens');
+const { unseal } = require('../../src/services/shared/byokCredentials');
 const teamAlerts = require('../../src/services/teamAlerts');
 const { resetStore } = require('../../src/lib/sharedStore');
 
-// Feature 10 over HTTP: the dashboard /email-connection endpoints, the public
-// OAuth callback (with the provider token exchange stubbed on global fetch),
-// and that a tenant toggle is actually enforced before a category email sends.
+// Feature 10 over HTTP, bring your own key: the dashboard /email-connection
+// endpoints (the company pastes its own OAuth client), the public OAuth
+// callback (with the provider token exchange stubbed on global fetch), and that
+// a tenant toggle is actually enforced before a category email sends.
+const GOOGLE = { clientId: '123456789-abcdefghijklmnop.apps.googleusercontent.com', clientSecret: 'GOCSPX-abcdefghijklmnopqrstuvwx' };
 
 const TENANT = { id: 'tenant-oauth', slug: 'acme', name: 'Acme', active: true };
 let row, server, base;
 const realFetch = globalThis.fetch;
 const realFind = prisma.tenantEmailSettings;
 const jwtWith = (c) => ['h', Buffer.from(JSON.stringify(c)).toString('base64url'), 's'].join('.');
-const resp = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data) });
+const resp = (data, status = 200) => new Response(JSON.stringify(data), { status });
 
 before(async () => {
   prisma.tenantEmailSettings = {
@@ -35,7 +33,8 @@ before(async () => {
       return { ...row };
     },
     upsert: async ({ create, update }) => { row = row ? { ...row, ...update } : { id: 'e1', tenantId: TENANT.id, ...create }; return { ...row }; },
-    update: async ({ data }) => { row = { ...row, ...data }; return { ...row }; }
+    update: async ({ data }) => { row = { ...row, ...data }; return { ...row }; },
+    updateMany: async ({ data }) => { if (row) row = { ...row, ...data }; return { count: row ? 1 : 0 }; }
   };
   // The provider token exchange (completeConnect → emailOAuth.exchangeCode).
   globalThis.fetch = async (url) => {
@@ -62,46 +61,59 @@ const call = (path, { method = 'GET', body } = {}) => realFetch(`${base}${path}`
 });
 
 describe('GET /email-connection', () => {
-  test('reports configured providers, not connected, toggles on', async () => {
+  test('not connected, setup steps, the redirect URIs to register, toggles on', async () => {
     const s = await (await call('/ws/email-connection')).json();
     assert.equal(s.connected, false);
     assert.equal(s.providers.google.configured, true);
+    assert.match(s.redirectUris.google, /\/api\/v1\/public\/email\/google\/callback$/);
+    assert.match(s.redirectUris.microsoft, /\/microsoft\/callback$/);
     assert.deepEqual(s.toggles, { leadAlerts: true, attentionAlerts: true, visitorConfirmation: true });
   });
 });
 
 describe('POST /email-connection/connect', () => {
-  test('returns a consent URL for a configured provider', async () => {
-    const res = await call('/ws/email-connection/connect', { method: 'POST', body: { provider: 'google' } });
+  test('returns the consent URL for the company\'s own client', async () => {
+    const res = await call('/ws/email-connection/connect', { method: 'POST', body: { provider: 'google', ...GOOGLE } });
     const body = await res.json();
     assert.equal(res.status, 200);
-    assert.match(body.authUrl, /accounts\.google\.com/);
-    assert.ok(new URL(body.authUrl).searchParams.get('state'), 'carries a signed state');
+    const u = new URL(body.authUrl);
+    assert.equal(u.host, 'accounts.google.com');
+    assert.equal(u.searchParams.get('client_id'), GOOGLE.clientId);
+    assert.ok(u.searchParams.get('state'), 'carries a signed state');
+    assert.ok(!JSON.stringify(body).includes(GOOGLE.clientSecret));
   });
 
-  test('an unknown provider is a 400', async () => {
-    assert.equal((await call('/ws/email-connection/connect', { method: 'POST', body: { provider: 'yahoo' } })).status, 400);
+  test('an unknown provider or a badly shaped client is a 400 with a code', async () => {
+    const a = await call('/ws/email-connection/connect', { method: 'POST', body: { provider: 'yahoo' } });
+    assert.equal(a.status, 400);
+    assert.equal((await a.json()).code, 'invalid_provider');
+    const b = await call('/ws/email-connection/connect', { method: 'POST', body: { provider: 'google', clientId: 'x', clientSecret: 'y' } });
+    assert.equal((await b.json()).code, 'invalid_format');
   });
 });
 
 describe('the public OAuth callback', () => {
-  test('exchanges the code and stores the connection, which status then reflects', async () => {
-    const state = signToken('email_oauth', { tenantId: TENANT.id, provider: 'google', actor: 'owner@acme.com' });
+  test('exchanges the code with the pending client and stores the connection, which status then reflects', async () => {
+    const started = await (await call('/ws/email-connection/connect', { method: 'POST', body: { provider: 'google', ...GOOGLE } })).json();
+    const state = new URL(started.authUrl).searchParams.get('state');
     // No DASHBOARD_URL in the test env → the callback answers JSON instead of redirecting.
     const res = await call(`/pub/email/google/callback?code=abc&state=${encodeURIComponent(state)}`);
     const body = await res.json();
     assert.equal(res.status, 200);
     assert.equal(body.email, 'connected');
+    assert.equal(unseal(row.clientSecret), GOOGLE.clientSecret);
     const status = await (await call('/ws/email-connection')).json();
     assert.equal(status.connected, true);
     assert.equal(status.provider, 'google');
     assert.equal(status.email, 'owner@acme.com');
   });
 
-  test('a tampered/invalid state is reported as an error, not a 500', async () => {
+  test('a tampered/invalid state, or one with no connect started, is reported as an error, not a 500', async () => {
     const res = await call('/pub/email/google/callback?code=abc&state=not-a-real-state');
     assert.equal(res.status, 400);
-    assert.equal((await res.json()).email, 'error');
+    const body = await res.json();
+    assert.equal(body.email, 'error');
+    assert.equal(body.reason, 'expired');
   });
 });
 

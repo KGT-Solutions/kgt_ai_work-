@@ -23,9 +23,11 @@ const emailConnection = require('../services/emailConnection');
 const { redirectUri: emailRedirectUri } = require('./emailOAuth.routes');
 const crmSettings = require('../services/crm/crmSettings');
 const { CrmError } = require('../services/crm/zohoAuth');
-const { redirectUri: crmRedirectUri } = require('./crmOAuth.routes');
+const { zohoWebhookPath, hubspotWebhookPath } = require('../services/crm/zohoWebhookToken');
 const hubspotSettings = require('../services/crm/hubspotSettings');
-const { redirectUri: hubspotRedirectUri } = require('./hubspotOAuth.routes');
+const { CredentialError } = require('../services/shared/byokCredentials');
+// { error, code, field? }: field names the pasted form field that is wrong.
+const credentialErrorBody = (err) => ({ error: err.message, code: err.code, ...(err.field ? { field: err.field } : {}) });
 const branding = require('../services/branding');
 const { LogoUploadError, MAX_LOGO_UPLOAD_BYTES, ACCEPTED_LOGO_TYPES } = require('../services/shared/logoUpload');
 const { ingestCatalogCsv, replaceCatalog, getCatalogSummary, listProducts, addProduct, updateProduct, deleteProduct, importExtractedProducts, ProductError } = require('../services/catalogIngest');
@@ -34,7 +36,6 @@ const { inspectWorkbook, extractProductsFromWorkbook, XlsxCatalogError, MAX_XLSX
 const knowledgeSync = require('../services/knowledgeSync');
 const webhooks = require('../services/webhooks');
 const sheetsSync = require('../services/sheetsSync');
-const { redirectUri: sheetsRedirectUri } = require('./sheetsOAuth.routes');
 const { scheduleFaqGeneration, isFaqGenerationRunning } = require('../services/tenantFaqs');
 const { usageBreakdowns } = require('../services/usageStats');
 const { conversationCounts } = require('../services/conversationStats');
@@ -43,7 +44,7 @@ const { wrapRouterAsync } = require('../utils/wrapAsync');
 const { parseBotScope, parseBotPreference, scopeCounts } = require('../services/shared/botScope');
 const { answerCache } = require('../engine/answerCache');
 const { ingestUpload, FileIngestError, MAX_UPLOAD_BYTES } = require('../services/shared/fileIngest');
-const { ORIGINS, parseOrigin, fileSource, writtenSource, websiteSource, sourcesText } = require('../services/shared/docSource');
+const { ORIGINS, parseOrigin, fileSource, writtenSource, websiteSource, sourcesText, withDocType } = require('../services/shared/docSource');
 const { documentChunks } = require('../domains/tenantProfile');
 const { auditTenant, tenantReadiness, recomputeReadiness, saveTenantReadiness, scheduleTenantAudit } = require('../services/botAuditor');
 const { getGuardrails, saveGuardrails, parseGuardrailsInput } = require('../services/guardrails');
@@ -54,6 +55,7 @@ const { teamRecipients, parseTeamEmail } = require('../services/teamAlerts');
 const instructions = require('../services/tenantInstructions');
 const escalationSvc = require('../services/escalation');
 const helpdeskSettings = require('../services/helpdesk/helpdeskSettings');
+const integrationActivity = require('../services/integrationActivity');
 const retention = require('../services/retention');
 const { rowsToCsv, BOM } = require('../services/shared/csvExport');
 
@@ -69,9 +71,38 @@ const { rowsToCsv, BOM } = require('../services/shared/csvExport');
 // req.tenant.id, so another tenant's row reads exactly like a missing one.
 const router = express.Router({ mergeParams: true });
 
+// Integrations are the company's own (bring your own key): its CRM, helpdesk and
+// Google Sheet and its Gmail / Outlook sender are connected with ITS keys, and only its signed-in users may
+// connect, test, change, disconnect or even look at them. The KGT staff mount
+// (/api/v1/tenants/:tenantId) is refused here, before any integration route,
+// so staff can neither see nor use a company's keys or its integration activity.
+const INTEGRATION_PATHS = ['/crm', '/helpdesk', '/sheets-sync', '/integrations', '/email-connection'];
+router.use(INTEGRATION_PATHS, (req, res, next) => {
+  if (req.actor === 'client' && req.tenantUser) return next();
+  return res.status(403).json({
+    error: "Integrations are managed by the company itself. KGT staff can't view or change them.",
+    code: 'company_only'
+  });
+});
+
+// The audit trail (services/integrationActivity.js): who connected, changed or
+// disconnected which integration, and when. Never the key. Never throws.
+function auditIntegration(req, integration, action, { status = 'success', message = null } = {}) {
+  return integrationActivity.recordEvent({
+    tenantId: req.tenant.id, integration, action, status, message,
+    actor: integrationActivity.actorFromRequest(req)
+  });
+}
+// A refused connect attempt, in the same plain words the company was shown.
+function auditConnectFailure(req, integration, err) {
+  return auditIntegration(req, integration, 'connect_failed', { status: 'failed', message: err?.message || null });
+}
+const HELPDESK_KEYS = new Set(['zoho_desk', 'freshdesk']);
+const connectedMessage = (status, fallback) => (status?.accountLabel ? `Connected ${status.accountLabel}.` : fallback);
+
 const DOC_FIELDS = {
   id: true, title: true, content: true, category: true, botScope: true, sourceUrl: true,
-  origin: true, sourceFile: true, authorName: true, addedVia: true, createdAt: true, updatedAt: true
+  origin: true, sourceFile: true, sourcePageCount: true, authorName: true, addedVia: true, createdAt: true, updatedAt: true
 };
 const API_KEY_PUBLIC_FIELDS = { id: true, keyPrefix: true, label: true, createdAt: true, lastUsedAt: true, revokedAt: true, allowedOrigins: true };
 const MAX_TITLE_LEN = 200;
@@ -149,7 +180,8 @@ router.get('/documents', async (req, res) => {
     if (!category.ok || !category.value) return res.status(400).json({ error: category.error || 'category is empty' });
     where.category = category.value;
   }
-  res.json(await prisma.tenantDocument.findMany({ where, orderBy: { createdAt: 'desc' }, select: DOC_FIELDS }));
+  const docs = await prisma.tenantDocument.findMany({ where, orderBy: { createdAt: 'desc' }, select: DOC_FIELDS });
+  res.json(docs.map(withDocType));
 });
 
 router.post('/documents', async (req, res) => {
@@ -177,7 +209,7 @@ router.post('/documents', async (req, res) => {
   scheduleTenantAudit(req.tenant.id);
   // Auto-extract any products described in the pasted note into the catalog.
   const importedProducts = await autoPopulateCatalog(req.tenant.id, content, { title });
-  res.status(201).json({ ...doc, importedProducts });
+  res.status(201).json({ ...withDocType(doc), importedProducts });
 });
 
 // ── Any supported file (PDF, .docx, .txt, .md, or a .zip of them), parsed
@@ -221,7 +253,8 @@ router.post('/documents/file', (req, res, next) => fileUpload.single('file')(req
     category: chosen ? chosen.value : suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' }),
     botScope: botScope.value,
     // Inside a .zip, each page names its own file; otherwise the upload's name.
-    ...fileSource(p.sourceFile || req.file.originalname, req)
+    ...fileSource(p.sourceFile || req.file.originalname, req),
+    sourcePageCount: p.sourcePageCount || null // PDFs only: the file's page total
   }));
   await prisma.tenantDocument.createMany({ data: docs });
   await invalidateTenantKnowledge(req.tenant.id);
@@ -256,7 +289,8 @@ router.post('/documents/pdf', pdfUploadMiddleware, async (req, res) => {
     title: p.title.slice(0, MAX_TITLE_LEN),
     content: p.markdown,
     category: chosen ? chosen.value : suggestCategory({ title: p.title, markdown: p.markdown, source: 'pdf' }),
-    ...fileSource(req.file.originalname, req)
+    ...fileSource(req.file.originalname, req),
+    sourcePageCount: parsed.pdfPageCount || null
   }));
   await prisma.tenantDocument.createMany({ data: docs });
   await invalidateTenantKnowledge(req.tenant.id);
@@ -317,7 +351,7 @@ router.patch('/documents/:documentId', async (req, res) => {
   const updated = await prisma.tenantDocument.update({ where: { id: existing.id }, data, select: DOC_FIELDS });
   await invalidateTenantKnowledge(req.tenant.id); // an edited chunk must be re-read on the very next chat request
   scheduleTenantAudit(req.tenant.id); // knowledge changed → refresh readiness in the background
-  res.json(updated);
+  res.json(withDocType(updated));
 });
 
 router.delete('/documents/:documentId', async (req, res) => {
@@ -328,6 +362,26 @@ router.delete('/documents/:documentId', async (req, res) => {
   await invalidateTenantKnowledge(req.tenant.id); // a deleted chunk must stop being retrievable immediately
   scheduleTenantAudit(req.tenant.id); // fewer documents can change readiness → refresh in the background
   res.status(204).end();
+});
+
+// Bulk delete: { ids: [...] } (1–500 document ids, this tenant's only). Used
+// to undo a website scan: /scrape returns the ids of the pages it imported.
+// Ids that don't exist or belong to another tenant are reported, not an error.
+router.post('/documents/bulk-delete', async (req, res) => {
+  const raw = req.body?.ids;
+  if (!Array.isArray(raw) || !raw.length) return res.status(400).json({ error: 'ids must be a non-empty list of document ids' });
+  if (raw.length > MAX_DOCUMENTS_PER_TENANT) return res.status(400).json({ error: `At most ${MAX_DOCUMENTS_PER_TENANT} documents can be deleted at once` });
+  if (!raw.every((id) => typeof id === 'string' && id.trim() && id.length <= 64)) {
+    return res.status(400).json({ error: 'Every id must be a document id' });
+  }
+  const ids = [...new Set(raw.map((id) => id.trim()))];
+  const { count } = await prisma.tenantDocument.deleteMany({ where: { tenantId: req.tenant.id, id: { in: ids } } });
+  if (count) {
+    await invalidateTenantKnowledge(req.tenant.id); // deleted chunks must stop being retrievable immediately
+    scheduleTenantAudit(req.tenant.id);
+    scheduleFaqGeneration(req.tenant.id);
+  }
+  res.json({ requested: ids.length, deleted: count, notFound: ids.length - count });
 });
 
 // ── Website import
@@ -427,7 +481,7 @@ router.post('/scrape', async (req, res) => {
     skipped: result.skipped,
     rendered: result.rendered,
     importedProducts,
-    documents: created
+    documents: created.map(withDocType)
   });
 });
 
@@ -620,6 +674,17 @@ router.get('/crawl-runs/:id', async (req, res) => {
   res.json(run);
 });
 
+// Undo a sync run: deletes the pages it added, keeping any edited since.
+// Updated/removed pages are not restored (see knowledgeSync.undoCrawlRun).
+router.post('/crawl-runs/:id/undo', async (req, res, next) => {
+  try {
+    res.json(await knowledgeSync.undoCrawlRun(req.tenant.id, req.params.id));
+  } catch (e) {
+    if (e instanceof knowledgeSync.KnowledgeSyncError) return res.status(e.statusCode).json({ error: e.message });
+    next(e);
+  }
+});
+
 // ── Generic outbound webhooks (Feature 8, services/webhooks.js). CRUD, a test
 // delivery, secret rotation, and the delivery log. The signing secret is
 // returned only on create/rotate, never on list/get. All scoped to req.tenant.id.
@@ -670,15 +735,24 @@ router.post('/webhooks/:id/test', async (req, res, next) => {
   } catch (err) { sendWebhookError(err, res, next); }
 });
 
-// ── Google Sheets sync (Feature 8, services/sheetsSync.js). Connect a Google
-// account (consent URL for the browser; the public callback stores encrypted
-// tokens), choose a spreadsheet, and pick which events append a row. Status never
-// returns tokens.
+// ── Google Sheets sync (Feature 8, services/sheetsSync.js). Bring your own key:
+// the company deploys a KGT-generated Apps Script in its OWN spreadsheet; KGT
+// holds no Google app and no Google token. Status never returns the web app
+// URL, the secret or any token.
+//   POST /sheets-sync/script      → { script, setupToken, expiresAt, steps }  (stores nothing)
+//   POST /sheets-sync/connect     body { webAppUrl, setupToken, sheetName? } → status
+//   POST /sheets-sync/test        → { appended, status }  (adds one test row)
+//   POST /sheets-sync/disconnect  → status + note
+//   PUT  /sheets-sync/settings    body { tabName?, events?, enabled? } → status
 function sendSheetsError(err, res, next) {
-  if (err instanceof sheetsSync.SheetsSyncError) return res.status(err.statusCode).json({ error: err.message });
+  if (err instanceof CredentialError) return res.status(err.statusCode).json(credentialErrorBody(err));
+  if (err instanceof sheetsSync.SheetsSyncError) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   return next(err);
 }
 const sheetsActor = (req) => req.tenantUser?.email || req.actor || 'client';
+// Connect and test each call the company's web app; bound them per company.
+const isSheetsCallLimited = createIpRateLimiter({ name: 'workspace-sheets-connect', max: 10, windowMs: 15 * 60 * 1000 });
+const sheetsLimitedReply = (res) => res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.', code: 'rate_limited' });
 
 router.get('/sheets-sync', async (req, res, next) => {
   try {
@@ -686,22 +760,52 @@ router.get('/sheets-sync', async (req, res, next) => {
   } catch (err) { sendSheetsError(err, res, next); }
 });
 
+router.post('/sheets-sync/script', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json(sheetsSync.createScript(req.tenant));
+  } catch (err) { sendSheetsError(err, res, next); }
+});
+
 router.post('/sheets-sync/connect', async (req, res, next) => {
   try {
-    res.json(await sheetsSync.beginConnect({ tenantId: req.tenant.id, redirectUri: sheetsRedirectUri(req), actor: sheetsActor(req) }));
+    if (await isSheetsCallLimited(`tenant:${req.tenant.id}`)) return sheetsLimitedReply(res);
+    const status = await sheetsSync.connectAppsScript(req.tenant, req.body || {}, { actor: sheetsActor(req) });
+    await auditIntegration(req, 'google_sheets', 'connected', { message: connectedMessage(status, 'Connected a Google Sheet.') });
+    res.json(status);
+  } catch (err) {
+    if (err instanceof CredentialError || err instanceof sheetsSync.SheetsSyncError) await auditConnectFailure(req, 'google_sheets', err);
+    sendSheetsError(err, res, next);
+  }
+});
+
+router.post('/sheets-sync/test', async (req, res, next) => {
+  try {
+    if (await isSheetsCallLimited(`tenant:${req.tenant.id}`)) return sheetsLimitedReply(res);
+    res.json(await sheetsSync.sendTestRow(req.tenant));
   } catch (err) { sendSheetsError(err, res, next); }
 });
 
 router.post('/sheets-sync/disconnect', async (req, res, next) => {
   try {
-    res.json(await sheetsSync.disconnect(req.tenant));
+    const result = await sheetsSync.disconnect(req.tenant);
+    // A note means something was connected and has now been removed.
+    if (result.note) await auditIntegration(req, 'google_sheets', 'disconnected', { message: 'Removed the Google Sheet connection.' });
+    res.json(result);
   } catch (err) { sendSheetsError(err, res, next); }
 });
 
-// body { spreadsheetId?, spreadsheetName?, events?, enabled? }
+// body { tabName? (or spreadsheetName), events?, enabled? }
 router.put('/sheets-sync/settings', async (req, res, next) => {
   try {
-    res.json(await sheetsSync.saveSettings(req.tenant, req.body || {}));
+    const patch = req.body || {};
+    const status = await sheetsSync.saveSettings(req.tenant, patch);
+    const changed = [];
+    if (patch.enabled !== undefined) changed.push(status.enabled ? 'sync turned on' : 'sync turned off');
+    if (patch.tabName !== undefined || patch.spreadsheetName !== undefined) changed.push(`tab set to "${status.tabName}"`);
+    if (patch.events !== undefined) changed.push(`events: ${(status.events || []).join(', ') || 'none'}`);
+    await auditIntegration(req, 'google_sheets', 'settings_changed', { message: changed.length ? `Settings changed: ${changed.join('; ')}.` : null });
+    res.json(status);
   } catch (err) { sendSheetsError(err, res, next); }
 });
 
@@ -732,31 +836,44 @@ router.post('/smtp-config/test', async (req, res, next) => {
   }
 });
 
-// ── Email Connection (Feature 10, services/emailConnection.js). Google /
-// Microsoft send-only OAuth + per-email-type toggles, alongside the custom SMTP
-// above. Status never returns tokens; connect hands back a consent URL the
-// browser opens, and the public callback (routes/emailOAuth.routes.js) stores
-// the encrypted tokens. Custom SMTP keeps working unchanged.
+// ── Email Connection (Feature 10, services/emailConnection.js). Send lead
+// alerts and visitor emails from the company's own Gmail / Outlook mailbox,
+// alongside the custom SMTP above. Bring your own key: the company makes an
+// OAuth client in its OWN Google Cloud project or Microsoft Entra directory,
+// adds redirectUris[provider] to it, and pastes the client ID and secret:
+//   POST /email-connection/connect { provider, clientId, clientSecret, directoryId? }
+//     → { authUrl, redirectUri } for the browser to open (that client's consent screen)
+// The public callback (routes/emailOAuth.routes.js) stores everything sealed.
+// Status never returns a token, client id or secret.
 function sendEmailConnError(err, res, next) {
-  if (err instanceof emailConnection.EmailConnectionError) return res.status(err.statusCode).json({ error: err.message });
+  if (err instanceof CredentialError) return res.status(err.statusCode).json(credentialErrorBody(err));
+  if (err instanceof emailConnection.EmailConnectionError) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   return next(err);
 }
 const emailActor = (req) => req.tenantUser?.email || req.actor || 'client';
+const emailRedirectUris = (req) => ({ google: emailRedirectUri(req, 'google'), microsoft: emailRedirectUri(req, 'microsoft') });
+const isEmailConnectLimited = createIpRateLimiter({ name: 'workspace-email-connect', max: 10, windowMs: 15 * 60 * 1000 });
 
 router.get('/email-connection', async (req, res, next) => {
   try {
-    res.json(await emailConnection.getStatus(req.tenant));
+    res.json({ ...(await emailConnection.getStatus(req.tenant)), redirectUris: emailRedirectUris(req) });
   } catch (err) {
     sendEmailConnError(err, res, next);
   }
 });
 
-// body { provider: 'google' | 'microsoft' } → { authUrl } for the browser to open.
 router.post('/email-connection/connect', async (req, res, next) => {
   try {
-    const provider = String(req.body?.provider || '').trim().toLowerCase();
+    if (await isEmailConnectLimited(`tenant:${req.tenant.id}`)) {
+      return res.status(429).json({ error: 'Too many connection attempts. Please wait a few minutes and try again.', code: 'rate_limited' });
+    }
+    const body = req.body || {};
+    const provider = String(body.provider || '').trim().toLowerCase();
+    res.set('Cache-Control', 'no-store');
     res.json(await emailConnection.beginConnect({
-      tenantId: req.tenant.id, provider, redirectUri: emailRedirectUri(req, provider), actor: emailActor(req)
+      tenantId: req.tenant.id, provider,
+      clientId: body.clientId, clientSecret: body.clientSecret, directoryId: body.directoryId,
+      redirectUri: emailRedirectUri(req, provider), actor: emailActor(req)
     }));
   } catch (err) {
     sendEmailConnError(err, res, next);
@@ -783,54 +900,93 @@ router.put('/email-connection/toggles', async (req, res, next) => {
   }
 });
 
-// ── CRM integrations (services/crm/*). The dashboard's Integrations page.
-// Status never returns tokens; connect hands back a Zoho consent URL the
-// browser opens, and the public callback (routes/crmOAuth.routes.js) finishes
-// the flow and stores the encrypted tokens.
+// ── Zoho CRM (services/crm/crmSettings.js), bring-your-own-key. The company
+// makes a Self Client in its OWN Zoho API Console, generates a code with the
+// scopes the status lists (scopeString), and pastes:
+//   POST /crm/connect { clientId, clientSecret, code, region }
+// The code is exchanged with the company's own client, the connection checked
+// and everything stored encrypted. Status never returns the client, secret or
+// tokens — only connected/needs attention, the account and the Client ID's
+// last 4 characters. One CRM per workspace: refused (409) while HubSpot holds it.
 router.get('/crm', async (req, res) => {
-  res.json(await crmSettings.getCrmStatus(req.tenant.id));
+  // statusWebhookPath: where this company points its Zoho workflow so status
+  // changes flow back, carrying its OWN token (services/crm/zohoWebhookToken.js),
+  // never the platform secret. Relative to the API's public URL; null when
+  // inbound webhooks are not configured.
+  res.json({ ...(await crmSettings.getCrmStatus(req.tenant.id)), statusWebhookPath: zohoWebhookPath(req.tenant) });
 });
+
+const isZohoConnectLimited = createIpRateLimiter({ name: 'workspace-zoho-connect', max: 10, windowMs: 15 * 60 * 1000 });
 
 router.post('/crm/connect', async (req, res, next) => {
   try {
-    // Either { authUrl } (OAuth redirect) or { connected: true } (server token).
-    const result = await crmSettings.beginConnect({
-      tenantId: req.tenant.id, region: req.body?.region, redirectUri: crmRedirectUri(req)
+    // Each attempt calls Zoho; bound it per company so the endpoint can't be
+    // used to hammer Zoho or guess client secrets.
+    if (await isZohoConnectLimited(`tenant:${req.tenant.id}`)) {
+      return res.status(429).json({ error: 'Too many connection attempts. Please wait a few minutes and try again.', code: 'rate_limited' });
+    }
+    const body = req.body || {};
+    const result = await crmSettings.connectWithSelfClient({
+      tenantId: req.tenant.id,
+      clientId: body.clientId,
+      clientSecret: body.clientSecret,
+      code: body.code,
+      region: body.region
     });
-    res.json(result);
+    await auditIntegration(req, 'zoho_crm', 'connected', { message: connectedMessage(result, 'Connected Zoho CRM.') });
+    res.json({ ...result, statusWebhookPath: zohoWebhookPath(req.tenant) });
   } catch (err) {
-    if (err instanceof CrmError) return res.status(err.statusCode).json({ error: err.message });
+    if (err instanceof CredentialError || err instanceof CrmError) await auditConnectFailure(req, 'zoho_crm', err);
+    if (err instanceof CredentialError) return res.status(err.statusCode).json(credentialErrorBody(err));
+    if (err instanceof CrmError) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     next(err);
   }
 });
 
 router.post('/crm/disconnect', async (req, res) => {
-  res.json(await crmSettings.disconnect(req.tenant.id));
+  const result = await crmSettings.disconnect(req.tenant.id);
+  // A note means a Zoho connection existed and has now been removed.
+  if (result.note) await auditIntegration(req, 'zoho_crm', 'disconnected', { message: 'Removed the Zoho CRM connection.' });
+  res.json(result);
 });
 
-// ── HubSpot CRM (Feature 9, services/crm/hubspot*). Same shape as the Zoho
-// routes above: status never returns tokens; connect hands back a HubSpot consent
-// URL the browser opens, and the public callback (routes/hubspotOAuth.routes.js)
-// finishes the flow and stores the encrypted tokens. One CRM per tenant, so
-// connect is refused (409) while Zoho holds the slot.
+// ── HubSpot CRM (services/crm/hubspot*), bring-your-own-key. The company
+// creates a Private App in its OWN HubSpot account and pastes the access token:
+//   POST /crm/hubspot/connect { token }  → checked with HubSpot, stored encrypted
+// Status never returns the token — only connected/needs attention, the account,
+// and its last 4 characters. webhookPath is the Target URL (relative to the
+// API's public address) the company pastes into its Private App's Webhooks tab
+// so status changes flow back; it carries the company's own token. One CRM per
+// workspace: connect is refused (409) while Zoho holds the slot.
 router.get('/crm/hubspot', async (req, res) => {
-  res.json(await hubspotSettings.getHubspotStatus(req.tenant.id));
+  res.json({ ...(await hubspotSettings.getHubspotStatus(req.tenant.id)), webhookPath: hubspotWebhookPath(req.tenant) });
 });
+
+const isHubspotConnectLimited = createIpRateLimiter({ name: 'workspace-hubspot-connect', max: 10, windowMs: 15 * 60 * 1000 });
 
 router.post('/crm/hubspot/connect', async (req, res, next) => {
   try {
-    const result = await hubspotSettings.beginConnect({
-      tenantId: req.tenant.id, redirectUri: hubspotRedirectUri(req)
-    });
-    res.json(result);
+    // Each attempt calls HubSpot; bound it per company so the endpoint can't be
+    // used to hammer HubSpot or guess tokens.
+    if (await isHubspotConnectLimited(`tenant:${req.tenant.id}`)) {
+      return res.status(429).json({ error: 'Too many connection attempts. Please wait a few minutes and try again.', code: 'rate_limited' });
+    }
+    const token = req.body?.token ?? req.body?.accessToken;
+    const result = await hubspotSettings.connectWithToken({ tenantId: req.tenant.id, token });
+    await auditIntegration(req, 'hubspot', 'connected', { message: connectedMessage(result, 'Connected HubSpot.') });
+    res.json({ ...result, webhookPath: hubspotWebhookPath(req.tenant) });
   } catch (err) {
-    if (err instanceof CrmError) return res.status(err.statusCode).json({ error: err.message });
+    if (err instanceof CredentialError || err instanceof CrmError) await auditConnectFailure(req, 'hubspot', err);
+    if (err instanceof CredentialError) return res.status(err.statusCode).json(credentialErrorBody(err));
+    if (err instanceof CrmError) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     next(err);
   }
 });
 
 router.post('/crm/hubspot/disconnect', async (req, res) => {
-  res.json(await hubspotSettings.disconnect(req.tenant.id));
+  const result = await hubspotSettings.disconnect(req.tenant.id);
+  if (result.note) await auditIntegration(req, 'hubspot', 'disconnected', { message: 'Removed the HubSpot connection.' });
+  res.json(result);
 });
 
 // ── Bot Branding & Theme Studio (services/branding.js). The brand kit and
@@ -1396,7 +1552,7 @@ router.post('/tickets/:id/answer', async (req, res) => {
   await invalidateTenantKnowledge(req.tenant.id)
     .catch((err) => logger.warn(`[workspace] tenant ${req.tenant.id}: cache invalidation after answer failed: ${err.message}`));
   scheduleTenantAudit(req.tenant.id); // knowledge changed → refresh readiness in the background
-  res.status(201).json({ ticket: { id: ticket.id, status: 'answered' }, document });
+  res.status(201).json({ ticket: { id: ticket.id, status: 'answered' }, document: withDocType(document) });
 });
 
 // ── Leads: visitors who left an email in a chat, with the conversation and
@@ -1889,18 +2045,45 @@ router.put('/escalation', async (req, res, next) => {
   }
 });
 
-// ── Helpdesk integration (Feature 5, services/helpdesk): connect Zoho Desk or
-// Freshdesk so an escalation opens a real ticket there. Credentials go in
-// encrypted and are never returned; status shows the recent push log.
+// ── Helpdesk integration (Feature 5, services/helpdesk), bring-your-own-key:
+// the company connects Freshdesk with its own API key, or Zoho Desk with a
+// Self Client from its own Zoho API Console, so an escalation opens a real
+// ticket there. KGT holds no helpdesk app. Credentials are checked, sealed and
+// never returned; status shows whether the key works and the recent push log.
+//   POST /helpdesk/connect
+//     { provider: 'freshdesk', freshdeskDomain, apiKey }
+//     { provider: 'zoho_desk', clientId, clientSecret, code, region, orgId?, departmentId? }
+//   → the status; on failure { error, code } in plain words.
 router.get('/helpdesk', async (req, res) => {
   res.json(await helpdeskSettings.getHelpdeskStatus(req.tenant.id));
 });
 
+const isHelpdeskConnectLimited = createIpRateLimiter({ name: 'workspace-helpdesk-connect', max: 10, windowMs: 15 * 60 * 1000 });
+
 router.post('/helpdesk/connect', async (req, res, next) => {
   try {
-    res.json(await helpdeskSettings.connectHelpdesk(req.tenant.id, req.body || {}));
+    // Each attempt calls the provider; bound it per company so the endpoint
+    // can't be used to hammer a provider or guess keys.
+    if (await isHelpdeskConnectLimited(`tenant:${req.tenant.id}`)) {
+      return res.status(429).json({ error: 'Too many connection attempts. Please wait a few minutes and try again.', code: 'rate_limited' });
+    }
+    const before = await helpdeskSettings.getHelpdeskStatus(req.tenant.id).catch(() => null);
+    const status = await helpdeskSettings.connectHelpdesk(req.tenant.id, req.body || {});
+    // One helpdesk per workspace: connecting the other one replaces it.
+    if (before?.provider && before.provider !== status.provider && HELPDESK_KEYS.has(before.provider)) {
+      await auditIntegration(req, before.provider, 'disconnected', { message: `Replaced by ${integrationActivity.INTEGRATIONS[status.provider] || 'another helpdesk'}.` });
+    }
+    if (HELPDESK_KEYS.has(status.provider)) {
+      await auditIntegration(req, status.provider, 'connected', { message: connectedMessage(status, `Connected ${integrationActivity.INTEGRATIONS[status.provider]}.`) });
+    }
+    res.json(status);
   } catch (err) {
-    if (err instanceof helpdeskSettings.HelpdeskConfigError) return res.status(err.statusCode).json({ error: err.message });
+    const tried = String(req.body?.provider || '').trim().toLowerCase();
+    if ((err instanceof CredentialError || err instanceof helpdeskSettings.HelpdeskConfigError) && HELPDESK_KEYS.has(tried)) {
+      await auditConnectFailure(req, tried, err);
+    }
+    if (err instanceof CredentialError) return res.status(err.statusCode).json(credentialErrorBody(err));
+    if (err instanceof helpdeskSettings.HelpdeskConfigError) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     next(err);
   }
 });
@@ -1908,15 +2091,51 @@ router.post('/helpdesk/connect', async (req, res, next) => {
 // Toggle ticket mirroring on/off without disconnecting. Body: { isEnabled }.
 router.patch('/helpdesk', async (req, res, next) => {
   try {
-    res.json(await helpdeskSettings.setHelpdeskEnabled(req.tenant.id, !!req.body?.isEnabled));
+    const result = await helpdeskSettings.setHelpdeskEnabled(req.tenant.id, !!req.body?.isEnabled);
+    const current = await helpdeskSettings.getHelpdeskStatus(req.tenant.id).catch(() => null);
+    if (HELPDESK_KEYS.has(current?.provider)) {
+      await auditIntegration(req, current.provider, result.isEnabled ? 'enabled' : 'disabled', {
+        message: result.isEnabled ? 'Ticket sending turned on.' : 'Ticket sending turned off.'
+      });
+    }
+    res.json(result);
   } catch (err) {
-    if (err instanceof helpdeskSettings.HelpdeskConfigError) return res.status(err.statusCode).json({ error: err.message });
+    if (err instanceof helpdeskSettings.HelpdeskConfigError) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     next(err);
   }
 });
 
 router.post('/helpdesk/disconnect', async (req, res) => {
-  res.json(await helpdeskSettings.disconnectHelpdesk(req.tenant.id));
+  const result = await helpdeskSettings.disconnectHelpdesk(req.tenant.id);
+  if (HELPDESK_KEYS.has(result.provider)) {
+    await auditIntegration(req, result.provider, 'disconnected', { message: `Removed the ${integrationActivity.INTEGRATIONS[result.provider]} connection.` });
+  }
+  res.json(result);
+});
+
+// ── Integration activity (services/integrationActivity.js), for this company
+// only (KGT staff are refused above): who connected or disconnected what and
+// when, and what was sent to its CRM, helpdesk and Google Sheet and whether it
+// worked. Never a key.
+//   GET /integrations/activity?integration=&limit=&cursor=
+//     integration: zoho_crm | hubspot | zoho_desk | freshdesk | google_sheets (optional)
+//     limit: 1–200 (default 50); cursor: nextCursor of the page before, for the next page
+//     (before: an ISO time, still accepted)
+//   → { items: [{ id, at, integration, integrationLabel, kind, action, actionLabel,
+//                 status, message, by, reference }], integrations, nextCursor, nextBefore }
+router.get('/integrations/activity', async (req, res, next) => {
+  try {
+    const integration = req.query.integration ? String(req.query.integration) : null;
+    if (integration && !integrationActivity.INTEGRATIONS[integration]) {
+      return res.status(400).json({ error: `Unknown integration. Use one of: ${Object.keys(integrationActivity.INTEGRATIONS).join(', ')}.`, code: 'invalid_integration' });
+    }
+    const cursor = req.query.cursor ? String(req.query.cursor) : null;
+    if (cursor && !integrationActivity.isCursor(cursor)) return res.status(400).json({ error: 'cursor must be the nextCursor of the page before.', code: 'invalid_cursor' });
+    const before = req.query.before ? String(req.query.before) : null;
+    if (before && Number.isNaN(Date.parse(before))) return res.status(400).json({ error: 'before must be a date and time.', code: 'invalid_before' });
+    res.set('Cache-Control', 'no-store');
+    res.json(await integrationActivity.listActivity(req.tenant.id, { integration, cursor, before, limit: req.query.limit }));
+  } catch (err) { next(err); }
 });
 
 // ── Chat-log retention (Feature 16, services/retention.js): a FIXED server

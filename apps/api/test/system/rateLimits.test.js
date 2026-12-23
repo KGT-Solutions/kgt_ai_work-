@@ -12,15 +12,6 @@ describe('system: rate limits', { skip: skipReason }, () => {
   before(async () => {
     process.env.PREFLIGHT_AUDIT_RATE_LIMIT_MAX = ''; // the shipped default (12)
     process.env.SIGNUP_RATE_LIMIT_MAX = '';
-    // Pinned, not inherited: the widget-chat limit below asserts an exact
-    // cut-off, so reading whatever the shipped default happens to be (or
-    // whatever a developer's own apps/api/.env sets — which is why this suite
-    // passed locally and failed in the sealed Docker stack) couples the test to
-    // configuration. What it is proving is that the bucket is per COMPANY and
-    // not per visitor IP, which any limit demonstrates. Set before loadStack(),
-    // since the limiters are built when their modules are first required.
-    process.env.TENANT_CHAT_RATE_LIMIT_MAX = '30';
-    process.env.TENANT_CHAT_RATE_LIMIT_WINDOW_MIN = '10';
     const stack = loadStack();
     prisma = stack.prisma;
     server = await startServer(stack.app);
@@ -61,12 +52,6 @@ describe('system: rate limits', { skip: skipReason }, () => {
     assert.equal(statuses[10], 429);
   });
 
-  test('widget chat: limited per company, whatever the visitor\'s IP', async () => {
-    const statuses = [];
-    for (let i = 0; i < 31; i++) {
-      statuses.push((await http(server.base, 'POST', `/api/v1/tenant-chat/${t.tenant.slug}/chat`, { apiKey: t.apiKey, body: { query: 'hello' }, ip: `198.18.1.${i + 1}` })).status);
-    }
-    assert.ok(statuses.slice(0, 30).every((s) => s === 200), `first thirty: ${statuses.slice(0, 30)}`);
-    assert.equal(statuses[30], 429);
-  });
+  // The per-company chat cap counts only AI-answered turns, so it needs an AI
+  // stand-in: it is tested in test/db/chatCap.test.js.
 });

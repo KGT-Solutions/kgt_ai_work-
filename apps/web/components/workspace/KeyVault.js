@@ -3,6 +3,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, Input, SecretField, Skelet
 import { useToast } from '../ui/toast';
 import { IconAlert, IconCheck, IconCode, IconKey, IconLock } from '../ui/icons';
 import EmbedSnippets from './EmbedSnippets';
+import { botsFor } from '../../lib/botPreferences';
 
 // Has the widget actually loaded on the customer's site? Polls /install-status
 // every 30s until it has (the widget pings on page load), then stops. Renders
@@ -143,7 +144,7 @@ export default function KeyVault({ ws, tenant, freshKey }) {
             description="Shown once. We only keep a fingerprint of it, so copy it somewhere safe before leaving this page." />
           <div className="space-y-4 p-5">
             <SecretField value={issued.apiKey} label="API key" />
-            <EmbedSnippets slug={tenant.slug} apiKey={issued.apiKey} />
+            <EmbedSnippets slug={tenant.slug} apiKey={issued.apiKey} bots={botsFor(tenant.botPreference)} />
             <InstallStatus ws={ws} refreshKey={keySignature} />
           </div>
         </Card>
@@ -154,7 +155,7 @@ export default function KeyVault({ ws, tenant, freshKey }) {
           <CardHeader icon={<IconCode className="h-4 w-4" />} title="Embed your bots"
             description="Two widgets, one per bot. Each is locked to its bot, so visitors get the right persona and knowledge on every page." />
           <div className="space-y-4 p-5">
-            <EmbedSnippets slug={tenant.slug} />
+            <EmbedSnippets slug={tenant.slug} bots={botsFor(tenant.botPreference)} />
             <InstallStatus ws={ws} refreshKey={keySignature} />
           </div>
         </Card>

@@ -8,7 +8,7 @@ const { matchCatalogProducts } = require('./catalogIngest');
 const { productIntent, isProductFollowUp } = require('./shared/productMatch');
 const { store, keys } = require('../lib/sharedStore');
 const { createTenantSupportProfile, createTenantSalesProfile } = require('../domains/tenantProfile');
-const { createIpRateLimiter } = require('../utils/ipRateLimit');
+const { countAiCalls } = require('../engine/aiCallScope');
 const { pickFollowUps } = require('./followUps');
 const { trackLeadActivity } = require('./leads');
 const { recordTurn } = require('./chatSessions');
@@ -26,6 +26,7 @@ const { escalationContextFor } = require('./escalation');
 const { featureAccess } = require('./featureAccess');
 const { getGuardrails } = require('./guardrails');
 const { catalogSource } = require('./shared/docSource');
+const { isBotDeployed, defaultBotFor, noteUndeployedBot, UNAVAILABLE_MESSAGE } = require('./botAccess');
 
 // One chat turn for one tenant. Shared by every way a tenant's bots are
 // reached — the embed widget (API key), the client dashboard (client JWT)
@@ -47,33 +48,65 @@ const PRODUCT_CONTEXT_TTL_MS = 30 * 60 * 1000;
 // enough to span one conversation, short enough to forget an abandoned one.
 const FORM_GATE_TTL_MS = 6 * 60 * 60 * 1000;
 
-// Per tenant, not per IP: bounds each tenant's LLM spend however many
-// visitors its widget has. The limiter keys by any string.
+// The per-company chat cap. Per company, not per visitor: it bounds each
+// company's AI bill however many visitors its widget has (per-visitor limits
+// are in routes/tenantChat.routes.js).
 //
-// This is abuse protection, not a capacity limit, and the default is sized
-// that way: 30 per 10 minutes is 3 messages a minute for an ENTIRE company's
-// website, shared by every visitor at once — and the dashboard's own test
-// chat draws from the same bucket, so a tenant trying their bots could lock
-// their visitors out. Retrieval costs well under a millisecond per turn
-// (scripts/bench-retrieval.js), so the ceiling here is the LLM bill, not the
-// server. Lower it per deployment if a provider quota needs protecting.
-const isTenantRateLimited = createIpRateLimiter({ name: 'tenant-chat',
-  max: Number(process.env.TENANT_CHAT_RATE_LIMIT_MAX || 300),
-  windowMs: Number(process.env.TENANT_CHAT_RATE_LIMIT_WINDOW_MIN || 10) * 60 * 1000
-});
+// It counts only turns that actually called the AI. A cached answer, a
+// greeting or small talk costs nothing, so it never uses up the allowance:
+// the cap exists for the bill, and counting free turns only locked busy sites
+// out sooner (the load test showed every visitor on a busy site getting "Too
+// many chat requests" at ~30 messages a minute, most of them free).
+//
+// How many: Tenant.chatRateLimitMax when KGT staff have set one for this
+// company (PATCH /api/v1/tenants/:id), otherwise TENANT_CHAT_RATE_LIMIT_MAX
+// (300), per TENANT_CHAT_RATE_LIMIT_WINDOW_MIN (10). The dashboard's own test
+// chat draws from the same allowance.
+//
+// The check happens before the turn and the count after it, so a handful of
+// turns arriving at the same instant can go a few over: it is a cost guard,
+// not an exact quota.
+const DEFAULT_CHAT_CAP = 300;
+// The most staff can set for one company: a typo of an extra zero or two
+// should not quietly remove the cost guard.
+const MAX_CHAT_CAP = 100000;
+function chatCapFor(tenant) {
+  const own = Number(tenant?.chatRateLimitMax);
+  if (Number.isInteger(own) && own > 0) return { max: own, isDefault: false, windowMinutes: chatCapWindowMinutes() };
+  const env = Number(process.env.TENANT_CHAT_RATE_LIMIT_MAX);
+  return { max: Number.isFinite(env) && env > 0 ? env : DEFAULT_CHAT_CAP, isDefault: true, windowMinutes: chatCapWindowMinutes() };
+}
+function chatCapWindowMinutes() {
+  const n = Number(process.env.TENANT_CHAT_RATE_LIMIT_WINDOW_MIN);
+  return Number.isFinite(n) && n > 0 ? n : 10;
+}
+const chatCapKey = (tenantId) => keys.rateLimit('tenant-chat', tenantId);
+
+async function overChatCap(tenant) {
+  const cap = chatCapFor(tenant);
+  const used = await store().countWindow(chatCapKey(tenant.id), cap.windowMinutes * 60 * 1000);
+  return used >= cap.max;
+}
+
+async function countAiTurn(tenant) {
+  await store().incrWindow(chatCapKey(tenant.id), chatCapFor(tenant).windowMinutes * 60 * 1000);
+}
 
 const BOT_TYPES = Object.keys(BOT_PROFILE_FACTORIES);
 
 /**
  * Which bot a request is for. Accepts botType, or bot (the widget's
- * data-bot attribute name), case-insensitively; omitted means support.
+ * data-bot attribute name), case-insensitively; omitted means the company's
+ * only deployed bot, or support when it runs both (services/botAccess.js).
  * An unrecognised value is an error rather than a silent fallback, so a
  * pricing page with a typo in its snippet doesn't quietly get the support persona.
+ * @param {object} body
+ * @param {object} [tenant] its botPreference picks the default bot
  * @returns {{ ok: true, value: string } | { ok: false, error: string }}
  */
-function parseBotType(body) {
+function parseBotType(body, tenant = null) {
   const raw = body?.botType ?? body?.bot;
-  if (raw === undefined || raw === null || raw === '') return { ok: true, value: 'support' };
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: defaultBotFor(tenant) };
   const value = String(raw).trim().toLowerCase();
   return BOT_TYPES.includes(value)
     ? { ok: true, value }
@@ -81,10 +114,23 @@ function parseBotType(body) {
 }
 
 class ChatRequestError extends Error {
-  constructor(message, statusCode) {
+  /** @param {object} [extra] fields added to the JSON error body (e.g. { botUnavailable: true }) */
+  constructor(message, statusCode, extra = null) {
     super(message);
     this.statusCode = statusCode;
+    this.extra = extra;
   }
+}
+
+/**
+ * A live visitor may only reach a bot the company deploys (services/botAccess.js).
+ * The dashboard sandbox is exempt — it writes nothing and only offers deployed bots.
+ * @throws {ChatRequestError} 403 { botUnavailable: true }
+ */
+function assertBotDeployed({ tenant, botType, sandbox, route }) {
+  if (sandbox || isBotDeployed(tenant, botType)) return;
+  noteUndeployedBot(tenant, botType, route);
+  throw new ChatRequestError(UNAVAILABLE_MESSAGE, 403, { botUnavailable: true });
 }
 
 /**
@@ -99,8 +145,22 @@ class ChatRequestError extends Error {
  * @returns {Promise<object>} the bot's result (without its confidence score) plus followUps
  *   (0-3 suggested next questions), sessionId and the botType that answered
  * @throws {ChatRequestError} for invalid input (400) or rate limiting (429)
+ *
+ * The turn counts toward the company's chat cap only if it called the AI (see
+ * chatCapFor above), including a turn that failed after doing so.
  */
-async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefined, guardrails = null }) {
+async function runTenantChat(args) {
+  try {
+    const { value, aiCalls } = await countAiCalls(() => runTenantChatTurn(args));
+    if (aiCalls > 0) await countAiTurn(args.tenant);
+    return value;
+  } catch (err) {
+    if (err?.aiCalls > 0) await countAiTurn(args.tenant).catch(() => {});
+    throw err;
+  }
+}
+
+async function runTenantChatTurn({ tenant, body, sandbox = false, imageDeps = undefined, guardrails = null }) {
   const query = String(body?.query || '').trim();
   // A photo on its own is a valid message — the widget says so ("either text
   // or an image is required") and sends one with no query — so a turn is
@@ -117,9 +177,10 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
 
   // Same tenant, same knowledge base, different persona/gating per bot —
   // see domains/tenantProfile.js. Defaults to support.
-  const bot = parseBotType(body);
+  const bot = parseBotType(body, tenant);
   if (!bot.ok) throw new ChatRequestError(bot.error, 400);
   const botType = bot.value;
+  assertBotDeployed({ tenant, botType, sandbox, route: body?.source === 'voice' ? 'voice-chat' : 'chat' });
 
   // How the turn was sent — 'voice' for a Speech-to-Speech turn
   // (services/voiceChat.js), 'text' otherwise. Written onto both persisted rows
@@ -134,7 +195,7 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
   // Echoed back in the response so the UI knows which language this turn used.
   const language = resolveLanguage(body?.language, query);
 
-  if (await isTenantRateLimited(tenant.id)) {
+  if (await overChatCap(tenant)) {
     throw new ChatRequestError('Too many chat requests. Please wait a few minutes and try again.', 429);
   }
 
@@ -522,9 +583,17 @@ async function runTenantChat({ tenant, body, sandbox = false, imageDeps = undefi
     ? buildConnectForm({ botType })
     : undefined;
 
+  // noMatch: the bot could not answer this turn from the company's knowledge
+  // (fallback, handoff or off-topic redirect). Sent to every client so the UI
+  // can mark the reply; the confidence score itself stays private.
+  const noMatch = !finalAnswered;
+  // Why a reply missed (no_answer / off_topic / outage / budget), or 'partial'
+  // for an answer that left part of the question uncovered. Review data, so
+  // only the dashboard's test chat gets it, like "Answered from".
+  const matchReason = finalAnswered ? (partialGap ? 'partial' : null) : (missReason || 'no_answer');
   // The dashboard's test chat shows "Answered from" under each reply; the
   // public widget never receives it.
-  return { ...reply, ...(form ? { form } : {}), ...(sandbox ? { sources: sources || [], missingInfo: partialGap ? missingInfo : null } : {}), followUps, sessionId: session.id, botType, language, products };
+  return { ...reply, ...(form ? { form } : {}), ...(sandbox ? { sources: sources || [], missingInfo: partialGap ? missingInfo : null, matchReason } : {}), noMatch, followUps, sessionId: session.id, botType, language, products };
 }
 
 /**
@@ -549,7 +618,8 @@ async function refuseImageTurn({ session, botType, language, userContent, answer
     });
     await recordTurn({ session, botType });
   }
-  return { answer, followUps: [], sessionId: session.id, botType, language, products: [] };
+  // A refused photo is not an answer from the knowledge base.
+  return { answer, followUps: [], sessionId: session.id, botType, language, products: [], noMatch: true };
 }
 
 // Shown when a visitor attaches a photo but the tenant has turned image uploads
@@ -585,7 +655,7 @@ async function pausedTurn({ session, botType, language, userContent, source = 't
     ]
   });
   await recordTurn({ session, botType });
-  return { answer, followUps: [], sessionId: session.id, botType, language, products: [], paused: true, pauseReason: session.pauseReason || 'manual' };
+  return { answer, followUps: [], sessionId: session.id, botType, language, products: [], noMatch: false, paused: true, pauseReason: session.pauseReason || 'manual' };
 }
 
 // A short, persona-appropriate lead-in used when we answer a product/listing
@@ -627,16 +697,19 @@ async function handleChat(req, res, next) {
     }
     res.json(await runTenantChat({ tenant, body: req.body, sandbox, guardrails }));
   } catch (err) {
-    if (err instanceof ChatRequestError) return res.status(err.statusCode).json({ error: err.message });
+    if (err instanceof ChatRequestError) return res.status(err.statusCode).json({ error: err.message, ...(err.extra || {}) });
     next(err);
   }
 }
 
 module.exports = {
+  assertBotDeployed,
   runTenantChat,
   handleChat,
   parseBotType,
   ChatRequestError,
   MAX_QUERY_LEN,
-  BOT_TYPES
+  BOT_TYPES,
+  chatCapFor,
+  MAX_CHAT_CAP
 };

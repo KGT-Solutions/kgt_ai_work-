@@ -56,6 +56,14 @@ function normalizeUrlKey(url) {
 }
 
 const hashContent = (text) => crypto.createHash('sha256').update(String(text || '')).digest('hex');
+
+// Fingerprint of a document as a sync created it: the fields a person can edit
+// on the Documents page (title, text, category, which bot uses it). Undo deletes
+// a page only while its fingerprint still matches, so anything edited since the
+// sync is kept.
+const docFingerprint = (doc) => hashContent(
+  [doc.title, doc.content, doc.category, doc.botScope || 'AUTO'].map((v) => String(v ?? '')).join('\u0000')
+);
 const siteHost = (url) => (hostOf(url) || '').replace(/^www\./, '');
 
 // Default page fetcher: the crawler's SSRF-guarded fetch + Markdown extraction.
@@ -156,20 +164,23 @@ async function runSitemapSync(tenantId, siteUrl, opts = {}) {
     const createdCount = toCreate.length;
     const addSkipped = added.length - createdCount;
 
-    if (toCreate.length) {
-      await prisma.tenantDocument.createMany({
-        data: toCreate.map((p) => ({
-          tenantId,
-          title: String(p.title || p.key).slice(0, MAX_TITLE_LEN),
-          content: p.markdown,
-          sourceUrl: p.finalUrl || p.requestedUrl,
-          category: suggestCategory({ title: p.title, url: p.finalUrl || p.requestedUrl, markdown: p.markdown, source: 'crawl' }),
-          // Found by the scheduled website re-sync (services/shared/docSource.js).
-          origin: 'website',
-          addedVia: 'sync'
-        }))
-      });
+    // Ids are set here (createMany doesn't return them) so the run can record
+    // exactly which documents it added, for undo (undoCrawlRun below).
+    const createRows = toCreate.map((p) => ({
+      id: crypto.randomUUID(),
+      tenantId,
+      title: String(p.title || p.key).slice(0, MAX_TITLE_LEN),
+      content: p.markdown,
+      sourceUrl: p.finalUrl || p.requestedUrl,
+      category: suggestCategory({ title: p.title, url: p.finalUrl || p.requestedUrl, markdown: p.markdown, source: 'crawl' }),
+      // Found by the scheduled website re-sync (services/shared/docSource.js).
+      origin: 'website',
+      addedVia: 'sync'
+    }));
+    if (createRows.length) {
+      await prisma.tenantDocument.createMany({ data: createRows });
     }
+    const created = createRows.map((r) => ({ id: r.id, fp: docFingerprint(r) }));
     for (const p of updated) {
       await prisma.tenantDocument.update({
         where: { id: p.id },
@@ -212,7 +223,9 @@ async function runSitemapSync(tenantId, siteUrl, opts = {}) {
         pagesRemoved: counts.removed,
         pagesUnchanged: counts.unchanged,
         errorsCount: counts.errors,
-        report: { counts, pages: detail, sitemaps: discovered.sitemaps || [] }
+        // created: [{ id, fp }] for every document this run added (never capped:
+        // at most MAX_DOCUMENTS_PER_TENANT), read by undoCrawlRun.
+        report: { counts, pages: detail, sitemaps: discovered.sitemaps || [], created }
       }
     });
 
@@ -290,8 +303,81 @@ function listCrawlRuns(tenantId, { prisma = defaultPrisma, limit = 20 } = {}) {
   });
 }
 
-function getCrawlRun(tenantId, runId, { prisma = defaultPrisma } = {}) {
-  return prisma.tenantCrawlRun.findFirst({ where: { id: String(runId), tenantId } });
+// One run for the dashboard: the stored report with the added documents' ids
+// (createdIds; the edit fingerprints stay server-side) and whether undo is
+// possible (a finished run, not yet undone, with recorded ids or nothing added).
+async function getCrawlRun(tenantId, runId, { prisma = defaultPrisma } = {}) {
+  const run = await prisma.tenantCrawlRun.findFirst({ where: { id: String(runId), tenantId } });
+  if (!run) return null;
+  const report = run.report && typeof run.report === 'object' ? run.report : null;
+  const hasIds = Array.isArray(report?.created);
+  let view = report;
+  if (hasIds) {
+    const { created, ...rest } = report;
+    view = { ...rest, createdIds: created.map((c) => c && c.id).filter(Boolean) };
+  }
+  const undoable = run.status === 'completed' && !report?.undo && (hasIds || run.pagesAdded === 0);
+  return { ...run, report: view, undoable };
+}
+
+/**
+ * Undo a sync run: delete the pages it ADDED, except any a person has edited
+ * since (title, text, category or bot changed). Pages the run updated or
+ * removed are not restored: the run kept no copy of the old text. A run can
+ * be undone once; the result is stored on the run as report.undo.
+ * @param {string} tenantId
+ * @param {string} runId
+ * @param {{ prisma?, now? }} [opts]
+ * @returns {Promise<{ runId, undoneAt, deleted, keptEdited, alreadyGone, notRestored }>}
+ */
+async function undoCrawlRun(tenantId, runId, { prisma = defaultPrisma, now = Date.now() } = {}) {
+  const result = await prisma.$transaction(async (tx) => {
+    const run = await tx.tenantCrawlRun.findFirst({ where: { id: String(runId), tenantId } });
+    if (!run) throw new KnowledgeSyncError('Sync run not found', 404);
+    if (run.status !== 'completed') throw new KnowledgeSyncError('Only a finished sync can be undone', 409);
+    const report = run.report && typeof run.report === 'object' ? run.report : {};
+    if (report.undo) throw new KnowledgeSyncError('This sync has already been undone', 409);
+    if (!Array.isArray(report.created)) {
+      // Runs from before undo existed recorded no ids; one that added nothing
+      // has nothing to undo either way.
+      if (run.pagesAdded > 0) throw new KnowledgeSyncError('This sync ran before undo was available, so its pages cannot be undone', 409);
+    }
+
+    const created = (Array.isArray(report.created) ? report.created : [])
+      .filter((c) => c && typeof c.id === 'string');
+    const ids = created.map((c) => c.id);
+    const current = ids.length
+      ? await tx.tenantDocument.findMany({
+        where: { tenantId, id: { in: ids } },
+        select: { id: true, title: true, content: true, category: true, botScope: true }
+      })
+      : [];
+    const fpById = new Map(created.map((c) => [c.id, c.fp]));
+    const toDelete = current.filter((d) => docFingerprint(d) === fpById.get(d.id)).map((d) => d.id);
+    const keptEdited = current.length - toDelete.length;
+    const alreadyGone = ids.length - current.length;
+
+    let deleted = 0;
+    if (toDelete.length) {
+      ({ count: deleted } = await tx.tenantDocument.deleteMany({ where: { tenantId, id: { in: toDelete } } }));
+    }
+    const undo = {
+      at: new Date(now).toISOString(),
+      deleted,
+      keptEdited,
+      alreadyGone,
+      notRestored: { updated: run.pagesUpdated, removed: run.pagesRemoved }
+    };
+    await tx.tenantCrawlRun.update({ where: { id: run.id }, data: { report: { ...report, undo } } });
+    return { runId: run.id, undoneAt: undo.at, deleted, keptEdited, alreadyGone, notRestored: undo.notRestored };
+  }, { timeout: 20000 }); // up to 500 deletes with cascades
+
+  if (result.deleted) {
+    await invalidateTenantKnowledge(tenantId).catch(() => {});
+    scheduleTenantAudit(tenantId);
+    scheduleFaqGeneration(tenantId);
+  }
+  return result;
 }
 
 // ── Weekly scheduler. Off unless KNOWLEDGE_SYNC_ENABLED=true, so a deployment
@@ -346,6 +432,7 @@ module.exports = {
   saveCrawlSource,
   listCrawlRuns,
   getCrawlRun,
+  undoCrawlRun,
   runDueSyncs,
   startKnowledgeSyncWorker,
   stopKnowledgeSyncWorker,

@@ -1,32 +1,37 @@
 const crypto = require('crypto');
+const { CredentialError, providerRequest, redact } = require('./shared/byokCredentials');
 
 // Google / Microsoft "send-only" email OAuth — the protocol layer for Feature
-// 10. Pure, env-gated and network-injectable (fetchImpl): no database here, so
-// services/emailConnection.js owns storage and this stays unit-testable without
-// a DB or the network.
+// 10. Pure and network-injectable (fetchImpl): no database here, so
+// services/emailConnection.js owns storage and this stays unit-testable.
+//
+// Bring your own key: every call is made with the COMPANY's own OAuth client
+// (a Google Cloud OAuth client, or a Microsoft Entra app registration in its own
+// directory), passed in as `client`. KGT has no Google or Microsoft app and
+// reads no client id or secret from its environment.
 //
 // Send-only by design:
 //   - Google: scope https://www.googleapis.com/auth/gmail.send (cannot read
 //     mail), sent via the Gmail API users.messages.send.
 //   - Microsoft: scope Mail.Send, sent via Microsoft Graph /me/sendMail.
 // Both also request `openid email` so we learn the connected mailbox address
-// (used as the From) and `offline_access` / access_type=offline so we get a
-// refresh token. OPENAI-style env gating: when a provider's client id/secret
-// are unset the feature simply reports itself unconfigured and the UI disables
-// the button — nothing throws on load.
+// (used as the From) and offline access so we get a refresh token.
 
 const PROVIDERS = ['google', 'microsoft'];
-const TIMEOUT_MS = 15000;
 const EXPIRY_SKEW_MS = 60 * 1000;
 
-const readKey = (name) => String(process.env[name] || '').trim();
+const GOOGLE_SCOPE = 'https://www.googleapis.com/auth/gmail.send openid email';
+const MICROSOFT_SCOPE = 'openid email offline_access https://graph.microsoft.com/Mail.Send';
 
 class EmailOAuthError extends Error {
-  constructor(message, statusCode = 502, { retryable = false } = {}) {
+  // code: a stable word for the dashboard, when one applies.
+  constructor(message, statusCode = 502, { retryable = false, code, authFailure = false } = {}) {
     super(message);
     this.name = 'EmailOAuthError';
     this.statusCode = statusCode;
     this.retryable = retryable;
+    this.authFailure = authFailure;
+    if (code) this.code = code;
   }
 }
 
@@ -34,61 +39,59 @@ function isProvider(p) {
   return PROVIDERS.includes(String(p || '').trim().toLowerCase());
 }
 
-// Per-provider endpoints, scopes and client credentials (from env).
-function providerMeta(provider) {
+const label = (provider) => (provider === 'google' ? 'Google' : 'Microsoft');
+
+/** The Microsoft directory to sign in against: the company's own, else "common". */
+function msTenantOf(client) {
+  const t = String(client?.msTenant || '').trim();
+  // Already format-checked when pasted; checked again because it goes into a URL path.
+  return /^[A-Za-z0-9.-]{1,120}$/.test(t) ? t : 'common';
+}
+
+// Per-provider endpoints and scope. Hosts are fixed; nothing comes from env.
+function providerMeta(provider, client = {}) {
   if (provider === 'google') {
     return {
       label: 'Google',
-      clientId: readKey('GOOGLE_OAUTH_CLIENT_ID'),
-      clientSecret: readKey('GOOGLE_OAUTH_CLIENT_SECRET'),
+      net: 'google_mail',
       authEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
       tokenEndpoint: 'https://oauth2.googleapis.com/token',
-      // gmail.send is send-only (no read/list); openid+email identifies the mailbox.
-      scope: readKey('GOOGLE_OAUTH_SCOPE') || 'https://www.googleapis.com/auth/gmail.send openid email',
+      revokeEndpoint: 'https://oauth2.googleapis.com/revoke',
+      scope: GOOGLE_SCOPE,
       extraAuthParams: { access_type: 'offline', prompt: 'consent' }
     };
   }
   if (provider === 'microsoft') {
-    const tenant = readKey('MICROSOFT_OAUTH_TENANT') || 'common';
+    const tenant = msTenantOf(client);
     return {
       label: 'Microsoft',
-      clientId: readKey('MICROSOFT_OAUTH_CLIENT_ID'),
-      clientSecret: readKey('MICROSOFT_OAUTH_CLIENT_SECRET'),
+      net: 'microsoft_mail',
       authEndpoint: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`,
       tokenEndpoint: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
-      // Mail.Send is send-only; offline_access yields a refresh token.
-      scope: readKey('MICROSOFT_OAUTH_SCOPE') || 'openid email offline_access https://graph.microsoft.com/Mail.Send',
+      revokeEndpoint: null,
+      scope: MICROSOFT_SCOPE,
       extraAuthParams: { prompt: 'consent', response_mode: 'query' }
     };
   }
-  throw new EmailOAuthError(`Unknown email provider: ${provider}`, 400);
+  throw new EmailOAuthError(`Unknown email provider: ${provider}`, 400, { code: 'invalid_provider' });
 }
 
-/** Whether a provider's OAuth app credentials are configured on this server. */
-function providerConfigured(provider) {
-  if (!isProvider(provider)) return false;
-  const m = providerMeta(provider);
-  return !!(m.clientId && m.clientSecret);
-}
-
-/** Which providers are usable right now, for the dashboard. */
-function configuredProviders() {
-  return PROVIDERS.filter(providerConfigured);
-}
-function anyProviderConfigured() {
-  return configuredProviders().length > 0;
+function assertClient(provider, client) {
+  if (!client?.clientId || !client?.clientSecret) {
+    throw new EmailOAuthError(`The ${label(provider)} OAuth client is missing. Connect again with your own client ID and secret.`, 400, { code: 'missing', authFailure: true });
+  }
 }
 
 /**
- * The consent URL to send the tenant's browser to. `state` is our signed token
- * binding the callback to a tenant+provider; `redirectUri` must match one
- * registered on the OAuth app.
+ * The consent URL to send the company's browser to, for ITS OWN client.
+ * `state` is our signed token binding the callback to a tenant+provider;
+ * `redirectUri` must be registered on the company's OAuth client.
  */
-function authorizeUrl(provider, { state, redirectUri }) {
-  const m = providerMeta(provider);
-  if (!m.clientId) throw new EmailOAuthError(`${m.label} email is not configured on this server`, 503);
+function authorizeUrl(provider, { client, state, redirectUri }) {
+  const m = providerMeta(provider, client);
+  if (!client?.clientId) throw new EmailOAuthError(`The ${m.label} client ID is missing.`, 400, { code: 'missing' });
   const params = new URLSearchParams({
-    client_id: m.clientId,
+    client_id: client.clientId,
     response_type: 'code',
     redirect_uri: redirectUri,
     scope: m.scope,
@@ -110,45 +113,66 @@ function emailFromIdToken(idToken) {
   }
 }
 
-async function tokenRequest(provider, bodyParams, fetchImpl) {
-  const m = providerMeta(provider);
-  if (!m.clientId || !m.clientSecret) throw new EmailOAuthError(`${m.label} email is not configured on this server`, 503);
-  const params = new URLSearchParams({ client_id: m.clientId, client_secret: m.clientSecret, ...bodyParams });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  let data;
-  try {
-    const res = await fetchImpl(m.tokenEndpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-      body: params.toString(),
-      signal: controller.signal
-    });
-    const retryable = res.status >= 500 || res.status === 429;
-    data = await res.json().catch(() => null);
-    if (!res.ok) throw new EmailOAuthError(`${m.label} token request failed (${res.status}): ${data?.error || ''}`.trim(), 502, { retryable });
-  } catch (err) {
-    if (err instanceof EmailOAuthError) throw err;
-    throw new EmailOAuthError(`${m.label} token request failed: ${err.message}`, 502, { retryable: true });
-  } finally {
-    clearTimeout(timer);
+/** A token endpoint's error word (OAuth { error }) in plain words. */
+function tokenError(provider, data, { refresh }) {
+  const e = String(data?.error || '').toLowerCase();
+  const desc = String(data?.error_description || '');
+  const L = label(provider);
+  if (e === 'invalid_client' || e === 'unauthorized_client' || /AADSTS7000215|AADSTS700016|AADSTS7000222/.test(desc)) {
+    return new EmailOAuthError(refresh
+      ? `${L} no longer accepts the saved OAuth client — its secret may have been changed, expired or deleted. Connect again with your current client ID and secret.`
+      : `${L} did not accept this client ID and secret. Check both were copied from the same OAuth client${provider === 'microsoft' ? ' (the secret Value, not the Secret ID), and the directory (tenant) ID' : ''}.`,
+    400, { code: refresh ? 'revoked' : 'invalid_client', authFailure: true });
   }
-  if (!data || data.error || !data.access_token) {
-    throw new EmailOAuthError(`${m.label} token request rejected: ${data?.error || 'no access_token returned'}`, 502);
+  if (e === 'invalid_grant') {
+    return new EmailOAuthError(refresh
+      ? `${L} no longer accepts the saved sign-in — access was removed, the password changed, or (for a Google client in "Testing") it expired after 7 days. Connect again.`
+      : `${L} did not accept the sign-in code, or the redirect URI on your OAuth client does not match. Add the redirect URI shown in the setup steps to your client and try again.`,
+    400, { code: refresh ? 'revoked' : 'code_expired', authFailure: true });
+  }
+  if (e === 'redirect_uri_mismatch' || /AADSTS50011/.test(desc)) {
+    return new EmailOAuthError(`The redirect URI is not registered on your ${L} OAuth client. Add the redirect URI shown in the setup steps and try again.`, 400, { code: 'redirect_mismatch', authFailure: true });
+  }
+  const word = e.replace(/[^a-z_]/g, '').slice(0, 40);
+  return new EmailOAuthError(`${L} refused the request${word ? ` (${word})` : ''}. Please try again.`, 400, { code: 'provider_refused' });
+}
+
+// One call to the token endpoint with the company's own client. A failure
+// becomes an EmailOAuthError in plain words; no secret or provider body in it.
+async function tokenRequest(provider, client, bodyParams, { fetchImpl, refresh }) {
+  assertClient(provider, client);
+  const m = providerMeta(provider, client);
+  const params = new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...bodyParams });
+  let res;
+  try {
+    res = await providerRequest({
+      provider: m.net, url: m.tokenEndpoint, method: 'POST', body: params,
+      label: `${m.label} sign-in`, fetchImpl, returnClientErrors: true
+    });
+  } catch (err) {
+    if (err instanceof CredentialError) {
+      throw new EmailOAuthError(err.message, err.statusCode, { retryable: err.retryable, code: err.code, authFailure: err.authFailure });
+    }
+    throw err;
+  }
+  const data = res.data && typeof res.data === 'object' ? res.data : null;
+  if (res.status >= 400 || !data || data.error) throw tokenError(provider, data, { refresh });
+  if (!data.access_token) {
+    throw new EmailOAuthError(`${m.label} answered without an access token. Please try again.`, 502, { retryable: true, code: 'provider_error' });
   }
   return data;
 }
 
 /**
- * Exchange the authorization code for tokens. Returns the refresh token (a
- * connection with no refresh token is unusable, so that's an error), the
- * initial access token + expiry, the granted scope and the mailbox address.
+ * Exchange the authorization code for tokens with the company's own client.
+ * Returns the refresh token (a connection with no refresh token is unusable,
+ * so that's an error), the access token + expiry, the scope and the mailbox.
  */
-async function exchangeCode(provider, { code, redirectUri, fetchImpl = fetch, now = Date.now() }) {
-  if (!code) throw new EmailOAuthError('missing authorization code', 400);
-  const data = await tokenRequest(provider, { grant_type: 'authorization_code', code, redirect_uri: redirectUri }, fetchImpl);
+async function exchangeCode(provider, { client, code, redirectUri, fetchImpl = fetch, now = Date.now() }) {
+  if (!code) throw new EmailOAuthError('missing authorization code', 400, { code: 'missing' });
+  const data = await tokenRequest(provider, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri }, { fetchImpl, refresh: false });
   if (!data.refresh_token) {
-    throw new EmailOAuthError(`${providerMeta(provider).label} did not return a refresh token — re-authorize with offline access`, 502);
+    throw new EmailOAuthError(`${label(provider)} did not return a lasting connection. Connect again and allow offline access.`, 400, { code: 'no_refresh_token' });
   }
   return {
     refreshToken: String(data.refresh_token),
@@ -159,16 +183,35 @@ async function exchangeCode(provider, { code, redirectUri, fetchImpl = fetch, no
   };
 }
 
-/** Mint a fresh access token from a refresh token. */
-async function refreshAccessToken(provider, { refreshToken, fetchImpl = fetch, now = Date.now() }) {
-  if (!refreshToken) throw new EmailOAuthError('no refresh token on file', 400);
-  const data = await tokenRequest(provider, { grant_type: 'refresh_token', refresh_token: refreshToken }, fetchImpl);
+/** Mint a fresh access token from a refresh token, with the company's own client. */
+async function refreshAccessToken(provider, { client, refreshToken, fetchImpl = fetch, now = Date.now() }) {
+  if (!refreshToken) throw new EmailOAuthError('no refresh token on file', 400, { code: 'unreadable', authFailure: true });
+  const data = await tokenRequest(provider, client, { grant_type: 'refresh_token', refresh_token: refreshToken }, { fetchImpl, refresh: true });
   return {
     accessToken: String(data.access_token),
     tokenExpiry: new Date(now + (Number(data.expires_in) || 3600) * 1000),
     // Google does not return a new refresh token on refresh; Microsoft may rotate it.
     refreshToken: data.refresh_token ? String(data.refresh_token) : null
   };
+}
+
+/**
+ * Revoke a refresh token at the provider, so a removed connection stops working
+ * there too. Google only (Microsoft has no per-token revoke for this flow).
+ * Never throws; true when the provider confirmed it.
+ */
+async function revokeToken(provider, { refreshToken, fetchImpl = fetch }) {
+  if (!refreshToken || provider !== 'google') return false;
+  const m = providerMeta(provider);
+  try {
+    const res = await providerRequest({
+      provider: m.net, url: m.revokeEndpoint, method: 'POST', body: new URLSearchParams({ token: refreshToken }),
+      label: 'Google revoke', fetchImpl, returnClientErrors: true
+    });
+    return res.status < 400;
+  } catch {
+    return false;
+  }
 }
 
 function isTokenFresh(tokenExpiry, now = Date.now()) {
@@ -212,26 +255,21 @@ function buildMimeMessage({ from, to, subject, text, html, replyTo }) {
   return `${headers.join('\r\n')}\r\n\r\n${b64(content)}`;
 }
 
-async function httpSend(url, { accessToken, body, fetchImpl }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+// One send call. 401 → authFailure (mint a new token once); 429/5xx → retryable.
+async function httpSend(provider, url, { accessToken, body, fetchImpl }) {
+  const m = providerMeta(provider);
   try {
-    const res = await fetchImpl(url, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal
+    await providerRequest({
+      provider: m.net, url, method: 'POST', headers: { authorization: `Bearer ${accessToken}` }, body,
+      label: `${m.label} send`, fetchImpl
     });
-    if (!res.ok) {
-      const detail = (await res.text().catch(() => '')).slice(0, 200);
-      // 401 = token rejected (mint a new one); 429/5xx = transient.
-      throw new EmailOAuthError(`send failed (${res.status}) ${detail}`.trim(), res.status === 401 ? 401 : 502, { retryable: res.status >= 500 || res.status === 429 });
-    }
   } catch (err) {
-    if (err instanceof EmailOAuthError) throw err;
-    throw new EmailOAuthError(`send request failed: ${err.message}`, 502, { retryable: true });
-  } finally {
-    clearTimeout(timer);
+    if (err instanceof CredentialError) {
+      throw new EmailOAuthError(redact(err.message), err.providerStatus === 401 ? 401 : (err.statusCode || 502), {
+        retryable: err.retryable, code: err.code, authFailure: err.providerStatus === 401
+      });
+    }
+    throw err;
   }
 }
 
@@ -242,11 +280,11 @@ async function httpSend(url, { accessToken, body, fetchImpl }) {
  * @param {{ fetchImpl?: Function }} [opts]
  */
 async function sendEmail(provider, { accessToken, from, to, subject, text, html, replyTo }, { fetchImpl = fetch } = {}) {
-  if (!accessToken) throw new EmailOAuthError('no access token', 401);
+  if (!accessToken) throw new EmailOAuthError('no access token', 401, { authFailure: true });
   if (provider === 'google') {
     const raw = Buffer.from(buildMimeMessage({ from, to, subject, text, html, replyTo }), 'utf8')
       .toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    return httpSend('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { accessToken, body: { raw }, fetchImpl });
+    return httpSend(provider, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { accessToken, body: { raw }, fetchImpl });
   }
   if (provider === 'microsoft') {
     const body = {
@@ -258,22 +296,22 @@ async function sendEmail(provider, { accessToken, from, to, subject, text, html,
       },
       saveToSentItems: false
     };
-    return httpSend('https://graph.microsoft.com/v1.0/me/sendMail', { accessToken, body, fetchImpl });
+    return httpSend(provider, 'https://graph.microsoft.com/v1.0/me/sendMail', { accessToken, body, fetchImpl });
   }
-  throw new EmailOAuthError(`Unknown email provider: ${provider}`, 400);
+  throw new EmailOAuthError(`Unknown email provider: ${provider}`, 400, { code: 'invalid_provider' });
 }
 
 module.exports = {
   PROVIDERS,
+  GOOGLE_SCOPE,
+  MICROSOFT_SCOPE,
   EmailOAuthError,
   isProvider,
   providerMeta,
-  providerConfigured,
-  configuredProviders,
-  anyProviderConfigured,
   authorizeUrl,
   exchangeCode,
   refreshAccessToken,
+  revokeToken,
   isTokenFresh,
   sendEmail,
   buildMimeMessage,

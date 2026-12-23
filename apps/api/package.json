@@ -24,17 +24,17 @@
     "cheerio": "^1.2.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "express": "^4.19.2",
+    "express": "^4.22.3",
     "helmet": "^8.3.0",
     "ioredis": "^5.9.1",
     "jsonwebtoken": "^9.0.2",
     "mammoth": "^1.13.0",
     "multer": "^2.4.0",
     "nodemailer": "^10.0.15",
-    "pdfjs-dist": "4.2.67",
+    "pdfjs-dist": "4.10.38",
     "porter-stemmer": "^0.9.1",
     "puppeteer-core": "22.15.0",
-    "sharp": "^0.33.5",
+    "sharp": "^0.35.6",
     "undici": "^6.29.1",
     "yauzl": "^3.4.0"
   },
@@ -42,5 +42,11 @@
     "prisma": "^5.14.0",
     "yazl": "^3.3.1"
   },
-  "description": "KGT AI Hub: multi-tenant Support + Sales chatbot platform API"
+  "description": "KGT AI Hub: multi-tenant Support + Sales chatbot platform API",
+  "overrides": {
+    "css-what": "^8.1.0"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  }
 }

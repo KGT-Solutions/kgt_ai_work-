@@ -392,21 +392,46 @@ async function summarizeLead(leadId) {
     // Stored first, so the dashboard has the conversation even if the summary fails.
     const transcript = await loadTranscript(lead);
     await prisma.lead.update({ where: { id: leadId }, data: { fullTranscript: transcript } });
-    if (!transcript.length) return fail('the conversation has no messages');
+    const formMessage = String(lead.message || '').trim().slice(0, MAX_MESSAGE_CHARS);
+    if (!transcript.length) {
+      // A "Book consultancy" form sent with no chat before it has nothing for
+      // the model to read, but the visitor's own words are enough for the team
+      // (and the CRM note): write the summary from the form, without a model.
+      if (formMessage) return await saveSummary(lead, formOnlySummary(formMessage));
+      return fail('the conversation has no messages');
+    }
     if (!isLlmConfigured()) return fail('no LLM provider is configured');
 
-    const { text, provider, model, usage } = await generateAnswer(buildSummaryPrompt({ tenant: lead.tenant, botType: lead.botType, transcript }));
+    // The form's message is part of what the visitor asked: the summary sees it too.
+    const forPrompt = formMessage ? [...transcript, { role: 'user', content: `(sent with the contact form) ${formMessage}` }] : transcript;
+    const { text, provider, model, usage } = await generateAnswer(buildSummaryPrompt({ tenant: lead.tenant, botType: lead.botType, transcript: forPrompt }));
     // Billed to the tenant as platform work (no botType), like starter FAQs:
     // it isn't a chat answer, so it stays out of the per-bot answer counts.
     await logUsage({ ctx: { tenantId: lead.tenantId }, provider, model, usage });
     const chatSummary = cleanSummary(text);
     if (!chatSummary) return fail('the model returned an empty summary');
 
-    await syncSession(lead, { summary: chatSummary, summaryStatus: 'ready', summarizedAt: new Date() });
-    return await prisma.lead.update({ where: { id: leadId }, data: { chatSummary, summaryStatus: 'ready' } });
+    return await saveSummary(lead, chatSummary);
   } catch (err) {
     return fail(err.attempts ? formatAttempts(err.attempts) : err.message);
   }
+}
+
+async function saveSummary(lead, chatSummary) {
+  await syncSession(lead, { summary: chatSummary, summaryStatus: 'ready', summarizedAt: new Date() });
+  return prisma.lead.update({ where: { id: lead.id }, data: { chatSummary, summaryStatus: 'ready' } });
+}
+
+/** The summary for a form sent with no chat: the summary format, from the visitor's own words only. */
+function formOnlySummary(message) {
+  return cleanSummary([
+    'Intent: The visitor asked to be contacted through the contact form.',
+    "Visitor's message:",
+    message,
+    'Outcome: Contact details left through the form, with no chat before it.',
+    'Follow-up actions:',
+    '• Reply to the visitor about the request above.'
+  ].join('\n'));
 }
 
 // The lead's conversation shows the same summary in Conversations.
@@ -548,8 +573,12 @@ async function captureLead({ tenant, botType, sessionId, email, alertTeam = true
   // The dispatcher (services/crm/crmSync.js) routes to the connected provider; a
   // repeat visitor is de-duplicated inside the CRM.
   if (!existing) {
-    // extra (name/phone) maps to the CRM's own contact fields (services/crm/*Sync.js).
-    const crmExtra = { ...(lead.name ? { name: lead.name } : {}), ...(lead.phone ? { phone: lead.phone } : {}), ...(lead.source ? { source: lead.source } : {}) };
+    // extra (name/phone/message) maps to the CRM's own fields (services/crm/*Sync.js):
+    // the form's message goes to the Zoho lead's Description and the HubSpot note.
+    const crmExtra = {
+      ...(lead.name ? { name: lead.name } : {}), ...(lead.phone ? { phone: lead.phone } : {}),
+      ...(lead.message ? { message: lead.message } : {}), ...(lead.source ? { source: lead.source } : {})
+    };
     Promise.resolve(summarized)
       .then((sum) => syncLeadToCrm({ tenant, lead, summary: sum?.chatSummary || null, extra: crmExtra }))
       .catch((err) => logger.warn(`[leads] CRM sync dispatch failed (lead ${lead.id}): ${err.message}`));

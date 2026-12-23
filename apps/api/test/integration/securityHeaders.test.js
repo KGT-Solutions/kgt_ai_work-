@@ -35,4 +35,26 @@ describe('security headers (helmet)', () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
   });
+
+  test('the demo website is served with a CSP that runs the widget and nothing inline', async () => {
+    const res = await fetch(`${base}/demo/`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /text\/html/);
+    const html = await res.text();
+    assert.match(html, /src="\/demo\/demo\.js"/);
+    assert.doesNotMatch(html, /<script>(?!\s*<\/script>)/, 'no inline script');
+    const csp = res.headers.get('content-security-policy');
+    assert.match(csp, /script-src 'self'(;|$)/, 'only same-origin scripts');
+    assert.match(csp, /media-src 'self' data: blob:/, 'spoken replies (data: audio) can play');
+    assert.match(csp, /object-src 'none'/);
+
+    const js = await fetch(`${base}/demo/demo.js`);
+    assert.equal(js.status, 200);
+    assert.match(await js.text(), /tenant-chat-widget\.js/);
+  });
+
+  test('the demo CSP stays on the demo page: the rest of the API keeps the default', async () => {
+    const res = await fetch(`${base}/health`);
+    assert.doesNotMatch(res.headers.get('content-security-policy') || '', /media-src 'self' data:/);
+  });
 });

@@ -126,9 +126,12 @@ function ImprovementCard({ session, below, onOpen }) {
 }
 
 /** openId / onOpenChange: the open session, held by the parent (in the URL). */
-export default function ImprovementsPanel({ ws, openId = null, onOpenChange }) {
+// bots: the deployed bots. With one, only its misses show and the filter is hidden.
+export default function ImprovementsPanel({ ws, openId = null, onOpenChange, bots = ['support', 'sales'] }) {
   const toast = useToast();
-  const [botFilter, setBotFilter] = useState('all');
+  const single = bots.length === 1;
+  const [botFilter, setBotFilter] = useState(single ? bots[0] : 'all');
+  useEffect(() => { setBotFilter(single ? bots[0] : 'all'); }, [single, bots[0]]); // eslint-disable-line react-hooks/exhaustive-deps
   const [data, setData] = useState(null); // { below, totalSessions, totalWeakAnswers, sessions, nextPage }
   const [loadingMore, setLoadingMore] = useState(false);
   const latest = useRef(0);
@@ -166,13 +169,13 @@ export default function ImprovementsPanel({ ws, openId = null, onOpenChange }) {
             ? `${plural(data.totalSessions, 'conversation')} · ${plural(data.totalWeakAnswers, 'missed answer')} (no answer from your documents, or under ${pct(below)} confidence)`
             : 'Loading…'} />
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3">
-          <Segmented label="Filter by bot" options={BOT_FILTERS} value={botFilter} onChange={setBotFilter} />
+          {!single && <Segmented label="Filter by bot" options={BOT_FILTERS} value={botFilter} onChange={setBotFilter} />}
           <p className="text-xs text-fg-3">These questions point to topics your documents don't cover well yet.</p>
         </div>
         <div className="p-5">
           {!data ? <Skeleton className="h-32" /> : data.sessions.length === 0 ? (
             <EmptyState icon={<IconAlert className="h-5 w-5" />} title="Nothing to improve right now">
-              When your Sales or Support bot can't answer from your documents, or answers with less than {pct(below)} confidence,
+              When your {single ? (bots[0] === 'sales' ? 'Sales' : 'Support') : 'Sales or Support'} bot can't answer from your documents, or answers with less than {pct(below)} confidence,
               the conversation shows up here with the question it struggled with.
             </EmptyState>
           ) : (

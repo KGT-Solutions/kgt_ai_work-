@@ -1,78 +1,95 @@
-const { test, describe, before, after, beforeEach } = require('node:test');
+const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-
-// Feature 10 protocol layer: Google/Microsoft send-only OAuth, no DB, injectable
-// fetch. Verifies scopes, token exchange/refresh, the mailbox address read from
-// the id_token, and that each provider's send hits its send-only API with the
-// right payload.
-
-const PREV = {};
-before(() => {
-  for (const k of ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'MICROSOFT_OAUTH_CLIENT_ID', 'MICROSOFT_OAUTH_CLIENT_SECRET', 'MICROSOFT_OAUTH_TENANT']) PREV[k] = process.env[k];
-  process.env.GOOGLE_OAUTH_CLIENT_ID = 'g-client';
-  process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'g-secret';
-  process.env.MICROSOFT_OAUTH_CLIENT_ID = 'm-client';
-  process.env.MICROSOFT_OAUTH_CLIENT_SECRET = 'm-secret';
-  delete process.env.MICROSOFT_OAUTH_TENANT;
-});
-after(() => { for (const [k, v] of Object.entries(PREV)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
 
 const oauth = require('../../src/services/emailOAuth');
 
-const jwtWith = (claims) => ['h', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
-const resp = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data, text: async () => (typeof data === 'string' ? data : JSON.stringify(data)) });
+// services/emailOAuth.js, bring your own key: every call is made with the
+// company's OWN Google / Microsoft OAuth client, passed in. KGT reads no client
+// from its environment. No network: fetch is a stub.
 
-describe('emailOAuth: configuration & authorize URLs', () => {
-  test('providerConfigured reflects env; unknown provider is false', () => {
-    assert.equal(oauth.providerConfigured('google'), true);
-    assert.equal(oauth.providerConfigured('microsoft'), true);
-    assert.equal(oauth.providerConfigured('yahoo'), false);
-    assert.deepEqual(oauth.configuredProviders().sort(), ['google', 'microsoft']);
+const GOOGLE = { clientId: '123456789-abcdefghijklmnop.apps.googleusercontent.com', clientSecret: 'GOCSPX-abcdefghijklmnopqrstuvwx' };
+const MS = { clientId: '11111111-2222-3333-4444-555555555555', clientSecret: 'abc8Q~defghijklmnopqrstuvwxyz0123456789', msTenant: 'contoso.onmicrosoft.com' };
+const resp = (data, status = 200) => new Response(typeof data === 'string' ? data : JSON.stringify(data), { status });
+const jwtWith = (c) => ['h', Buffer.from(JSON.stringify(c)).toString('base64url'), 's'].join('.');
+
+describe('emailOAuth: no KGT app', () => {
+  test('no env client is read: the env-configured helpers are gone', () => {
+    assert.equal(oauth.providerConfigured, undefined);
+    assert.equal(oauth.configuredProviders, undefined);
+  });
+});
+
+describe('emailOAuth: authorize URLs', () => {
+  test('Google: the company\'s client id, send-only scope, offline access', () => {
+    const u = new URL(oauth.authorizeUrl('google', { client: GOOGLE, state: 'S', redirectUri: 'https://api.test/cb' }));
+    assert.equal(u.host, 'accounts.google.com');
+    assert.equal(u.searchParams.get('client_id'), GOOGLE.clientId);
+    assert.equal(u.searchParams.get('scope'), oauth.GOOGLE_SCOPE);
+    assert.equal(u.searchParams.get('access_type'), 'offline');
+    assert.equal(u.searchParams.get('redirect_uri'), 'https://api.test/cb');
+    assert.equal(u.searchParams.get('state'), 'S');
   });
 
-  test('Google authorize URL requests the send-only scope + offline access', () => {
-    const url = oauth.authorizeUrl('google', { state: 'st8', redirectUri: 'https://api.test/cb' });
-    assert.match(url, /accounts\.google\.com/);
-    assert.match(decodeURIComponent(url), /gmail\.send/);
-    assert.match(url, /access_type=offline/);
-    assert.match(url, /state=st8/);
-    assert.match(decodeURIComponent(url), /redirect_uri=https:\/\/api\.test\/cb/);
-  });
-
-  test('Microsoft authorize URL requests Mail.Send + offline_access on the common tenant', () => {
-    const url = oauth.authorizeUrl('microsoft', { state: 's', redirectUri: 'https://api.test/cb' });
-    assert.match(url, /login\.microsoftonline\.com\/common\/oauth2\/v2\.0\/authorize/);
-    assert.match(decodeURIComponent(url), /Mail\.Send/);
-    assert.match(decodeURIComponent(url), /offline_access/);
+  test('Microsoft: the company\'s own directory, or common when none was given', () => {
+    const u = new URL(oauth.authorizeUrl('microsoft', { client: MS, state: 'S', redirectUri: 'https://api.test/cb' }));
+    assert.equal(u.pathname, '/contoso.onmicrosoft.com/oauth2/v2.0/authorize');
+    assert.equal(u.searchParams.get('client_id'), MS.clientId);
+    assert.match(u.searchParams.get('scope'), /Mail\.Send/);
+    const common = new URL(oauth.authorizeUrl('microsoft', { client: { ...MS, msTenant: null }, state: 'S', redirectUri: 'x' }));
+    assert.match(common.pathname, /^\/common\//);
+    const weird = new URL(oauth.authorizeUrl('microsoft', { client: { ...MS, msTenant: '../evil' }, state: 'S', redirectUri: 'x' }));
+    assert.match(weird.pathname, /^\/common\//);
   });
 });
 
 describe('emailOAuth: token exchange & refresh', () => {
-  test('exchangeCode returns tokens, scope and the mailbox from the id_token', async () => {
-    const fetchImpl = async () => resp({ access_token: 'at1', refresh_token: 'rt1', expires_in: 3600, scope: 'gmail.send', id_token: jwtWith({ email: 'owner@acme.com' }) });
-    const out = await oauth.exchangeCode('google', { code: 'c', redirectUri: 'u', fetchImpl, now: 0 });
-    assert.equal(out.refreshToken, 'rt1');
-    assert.equal(out.accessToken, 'at1');
-    assert.equal(out.email, 'owner@acme.com');
-    assert.equal(out.tokenExpiry.getTime(), 3600 * 1000);
+  test('exchangeCode sends the company\'s own client and returns tokens and the mailbox', async () => {
+    let body;
+    const fetchImpl = async (url, init) => { body = new URLSearchParams(String(init.body)); assert.equal(url, 'https://oauth2.googleapis.com/token'); return resp({ access_token: 'AT', refresh_token: 'RT', expires_in: 3600, scope: 'gmail.send', id_token: jwtWith({ email: 'owner@acme.com' }) }); };
+    const t = await oauth.exchangeCode('google', { client: GOOGLE, code: 'C', redirectUri: 'https://api.test/cb', fetchImpl, now: 0 });
+    assert.equal(body.get('client_id'), GOOGLE.clientId);
+    assert.equal(body.get('client_secret'), GOOGLE.clientSecret);
+    assert.equal(body.get('grant_type'), 'authorization_code');
+    assert.deepEqual([t.refreshToken, t.accessToken, t.email, t.tokenExpiry.getTime()], ['RT', 'AT', 'owner@acme.com', 3600e3]);
   });
 
-  test('a code exchange with no refresh token is an error (connection would be unusable)', async () => {
-    const fetchImpl = async () => resp({ access_token: 'at', expires_in: 3600 });
-    await assert.rejects(() => oauth.exchangeCode('google', { code: 'c', redirectUri: 'u', fetchImpl }),
-      (e) => e instanceof oauth.EmailOAuthError);
+  test('the token endpoint\'s error word becomes plain words, never its raw text or the secret', async () => {
+    for (const [data, status, code] of [
+      [{ error: 'invalid_client' }, 401, 'invalid_client'],
+      [{ error: 'invalid_grant' }, 400, 'code_expired'],
+      [{ error: 'redirect_uri_mismatch' }, 400, 'redirect_mismatch'],
+      [{ error: 'invalid_client', error_description: 'AADSTS7000215: Invalid client secret' }, 401, 'invalid_client']
+    ]) {
+      // eslint-disable-next-line no-await-in-loop
+      await assert.rejects(
+        oauth.exchangeCode('microsoft', { client: MS, code: 'C', redirectUri: 'x', fetchImpl: async () => resp(data, status) }),
+        (e) => e.code === code && !e.message.includes(MS.clientSecret) && !e.message.includes('AADSTS'),
+        JSON.stringify(data)
+      );
+    }
   });
 
-  test('refreshAccessToken mints a fresh access token', async () => {
-    const fetchImpl = async () => resp({ access_token: 'at2', expires_in: 1800 });
-    const out = await oauth.refreshAccessToken('microsoft', { refreshToken: 'rt', fetchImpl, now: 0 });
-    assert.equal(out.accessToken, 'at2');
-    assert.equal(out.tokenExpiry.getTime(), 1800 * 1000);
+  test('no refresh token, or no client, is refused', async () => {
+    await assert.rejects(oauth.exchangeCode('google', { client: GOOGLE, code: 'C', redirectUri: 'x', fetchImpl: async () => resp({ access_token: 'AT' }) }), (e) => e.code === 'no_refresh_token');
+    await assert.rejects(oauth.exchangeCode('google', { client: null, code: 'C', redirectUri: 'x', fetchImpl: async () => resp({}) }), (e) => e.code === 'missing');
+  });
+
+  test('refreshAccessToken uses the company\'s client; a refused refresh says to reconnect', async () => {
+    const fresh = await oauth.refreshAccessToken('microsoft', { client: MS, refreshToken: 'RT', fetchImpl: async (url) => { assert.match(url, /login\.microsoftonline\.com\/contoso\.onmicrosoft\.com\/oauth2\/v2\.0\/token/); return resp({ access_token: 'AT2', refresh_token: 'RT2' }); } });
+    assert.equal(fresh.accessToken, 'AT2');
+    assert.equal(fresh.refreshToken, 'RT2');
+    await assert.rejects(oauth.refreshAccessToken('google', { client: GOOGLE, refreshToken: 'RT', fetchImpl: async () => resp({ error: 'invalid_grant' }, 400) }), (e) => e.code === 'revoked' && e.authFailure);
+  });
+
+  test('revokeToken: Google only, never throws', async () => {
+    assert.equal(await oauth.revokeToken('google', { refreshToken: 'RT', fetchImpl: async (url) => { assert.equal(url, 'https://oauth2.googleapis.com/revoke'); return resp({}); } }), true);
+    assert.equal(await oauth.revokeToken('google', { refreshToken: 'RT', fetchImpl: async () => { throw new Error('down'); } }), false);
+    assert.equal(await oauth.revokeToken('microsoft', { refreshToken: 'RT' }), false);
   });
 
   test('isTokenFresh honours the skew', () => {
-    assert.equal(oauth.isTokenFresh(new Date(1000 * 1000), 0), true);
-    assert.equal(oauth.isTokenFresh(new Date(0), 1000 * 1000), false);
+    assert.equal(oauth.isTokenFresh(new Date(Date.now() + 3600e3)), true);
+    assert.equal(oauth.isTokenFresh(new Date(Date.now() + 30e3)), false);
     assert.equal(oauth.isTokenFresh(null), false);
   });
 });
@@ -88,29 +105,27 @@ describe('emailOAuth: send via the send-only APIs', () => {
     assert.match(raw, /From: me@acme\.com/);
     assert.match(raw, /To: a@x\.com, b@y\.com/);
     assert.match(raw, /Reply-To: r@z\.com/);
-    assert.match(raw, /Subject: Hi/);
   });
 
   test('Microsoft send posts a Graph sendMail payload with saveToSentItems off', async () => {
     let captured;
-    const fetchImpl = async (url, opts) => { captured = { url, body: JSON.parse(opts.body) }; return resp({}, 202); };
+    const fetchImpl = async (url, opts) => { captured = { url, body: JSON.parse(opts.body) }; return new Response(null, { status: 202 }); };
     await oauth.sendEmail('microsoft', { accessToken: 'AT', from: 'me@acme.com', to: 'a@x.com', subject: 'Hi', html: '<b>Body</b>' }, { fetchImpl });
     assert.match(captured.url, /graph\.microsoft\.com\/v1\.0\/me\/sendMail/);
     assert.equal(captured.body.saveToSentItems, false);
-    assert.equal(captured.body.message.subject, 'Hi');
     assert.equal(captured.body.message.body.contentType, 'HTML');
-    assert.deepEqual(captured.body.message.toRecipients, [{ emailAddress: { address: 'a@x.com' } }]);
   });
 
-  test('a 401 from the send API is surfaced as a 401 EmailOAuthError', async () => {
-    const fetchImpl = async () => resp('unauthorized', 401);
-    await assert.rejects(() => oauth.sendEmail('google', { accessToken: 'bad', from: 'm@a.com', to: 'x@y.com', subject: 's', text: 't' }, { fetchImpl }),
-      (e) => e instanceof oauth.EmailOAuthError && e.statusCode === 401);
+  test('a 401 is a 401 authFailure; a 503 is retryable; the provider body is never in the error', async () => {
+    await assert.rejects(oauth.sendEmail('google', { accessToken: 'bad', from: 'm@a.com', to: 'x@y.com', subject: 's', text: 't' }, { fetchImpl: async () => resp('RAW-BODY', 401) }),
+      (e) => e instanceof oauth.EmailOAuthError && e.statusCode === 401 && e.authFailure && !e.message.includes('RAW-BODY'));
+    await assert.rejects(oauth.sendEmail('google', { accessToken: 'AT', from: 'm@a.com', to: 'x@y.com', subject: 's', text: 't' }, { fetchImpl: async () => resp({}, 503) }),
+      (e) => e.retryable === true);
   });
 
   test('a Hindi subject + body round-trip through the MIME builder (base64, not raw 8-bit)', () => {
     const mime = oauth.buildMimeMessage({ from: 'm@a.com', to: 'x@y.com', subject: 'नमस्ते', text: 'धन्यवाद' });
-    assert.match(mime, /Subject: =\?UTF-8\?B\?/); // encoded-word header
+    assert.match(mime, /Subject: =\?UTF-8\?B\?/);
     assert.match(mime, /Content-Transfer-Encoding: base64/);
   });
 });

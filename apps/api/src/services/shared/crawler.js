@@ -86,7 +86,11 @@ const PRIORITY_KEYWORDS = ['about', 'faq', 'pricing', 'plans', 'support', 'help'
 // genuine content directories first claim on the page budget. Pagination query
 // strings are already collapsed by dedupeKey (search is stripped), so this
 // mainly stops /page/N path-style pagination and the utility sections.
-const NOISE_PATH = /\/(cart|checkout|basket|account|my-account|login|signin|sign-in|logout|signup|sign-up|register|search|wishlist|compare|orders?|returns?|track-order|page\/\d+)(\/|$)/i;
+// "returns" is NOT noise: /returns, /pages/returns, /support/returns are a
+// company's returns and refund policy, which the Support bot needs most. (It
+// was listed here once, and a whole site's returns policy never reached its
+// bot.) A visitor's own returns list sits under /account/, which is skipped.
+const NOISE_PATH = /\/(cart|checkout|basket|account|my-account|login|signin|sign-in|logout|signup|sign-up|register|search|wishlist|compare|orders?|track-order|page\/\d+)(\/|$)/i;
 const NOISE_QUERY = /[?&](add-to-cart|replytocom|share|sessionid)=/i;
 // Content directories worth crawling first (Shopify/WooCommerce/course sites):
 // /products/, /collections/, /pages/, /blogs/, plus a few common equivalents.

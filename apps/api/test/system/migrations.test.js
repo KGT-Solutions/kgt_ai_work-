@@ -17,6 +17,9 @@ const prisma = (...args) => spawnSync('npx', ['prisma', ...args], {
   cwd: API_DIR, env: { ...process.env, DATABASE_URL: TEST_URL }, encoding: 'utf8'
 });
 
+// The one difference schema.prisma cannot express (see the drift test below).
+const KNOWN_HNSW_DROP = 'DROP INDEX "DocumentChunk_embedding_hnsw_idx";';
+
 describe('system: migration integrity', () => {
   test('migration folders are timestamped, ordered, and each holds one migration.sql', () => {
     const dirs = fs.readdirSync(MIGRATIONS, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
@@ -35,8 +38,16 @@ describe('system: migration integrity', () => {
   });
 
   test('the migrated database matches schema.prisma — no drift', { skip: skipReason }, () => {
-    const r = prisma('migrate', 'diff', '--from-url', TEST_URL, '--to-schema-datamodel', 'prisma/schema.prisma', '--exit-code');
-    // --exit-code: 0 = no difference, 2 = difference
-    assert.equal(r.status, 0, `schema.prisma and the migrations disagree:\n${r.stdout}${r.stderr}`);
+    const r = prisma('migrate', 'diff', '--from-url', TEST_URL, '--to-schema-datamodel', 'prisma/schema.prisma', '--script');
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    // Prisma cannot declare an HNSW index (it has no such index type), so the
+    // diff always proposes dropping the one migration 20261117090000 creates.
+    // That one statement is expected; any other statement is real drift.
+    const statements = r.stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('--'))
+      .filter((line) => line !== KNOWN_HNSW_DROP);
+    assert.deepEqual(statements, [], `schema.prisma and the migrations disagree:\n${r.stdout}${r.stderr}`);
   });
 });

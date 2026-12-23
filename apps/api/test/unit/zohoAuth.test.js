@@ -1,170 +1,191 @@
-const { test, describe, beforeEach, afterEach } = require('node:test');
+const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 
-// ENCRYPTION_KEY must be set before encryption.js derives its key.
-process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'test-encryption-key-for-crm';
-const { encrypt } = require('../../src/utils/encryption');
-const {
-  resolveDomains, normalizeRegion, getAccessToken, tokenIsFresh, isZohoConfigured, CrmError
-} = require('../../src/services/crm/zohoAuth');
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'test-encryption-key-for-zoho';
 
-let prev;
-beforeEach(() => {
-  prev = { id: process.env.ZOHO_CLIENT_ID, secret: process.env.ZOHO_CLIENT_SECRET };
-  process.env.ZOHO_CLIENT_ID = 'zoho-client';
-  process.env.ZOHO_CLIENT_SECRET = 'zoho-secret';
-});
-afterEach(() => {
-  for (const [k, v] of [['ZOHO_CLIENT_ID', prev.id], ['ZOHO_CLIENT_SECRET', prev.secret]]) {
-    if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  }
-});
+const z = require('../../src/services/crm/zohoAuth');
+const { seal, unseal } = require('../../src/services/shared/byokCredentials');
 
-const NOW = Date.UTC(2026, 10, 4, 12, 0, 0);
-const integration = (over = {}) => ({
-  id: 'int-1', region: 'in',
-  accessToken: null, refreshToken: encrypt('rt-abc'), tokenExpiry: null, ...over
-});
+// services/crm/zohoAuth.js, bring your own key: everything is done with the
+// company's OWN Zoho Self Client. No env client, no network (fetch is a stub).
 
-describe('zohoAuth: regional domains', () => {
-  test('resolves the India, global and EU data centres', () => {
-    assert.deepEqual(resolveDomains('in'), { region: 'in', accounts: 'https://accounts.zoho.in', api: 'https://www.zohoapis.in' });
-    assert.equal(resolveDomains('com').api, 'https://www.zohoapis.com');
-    assert.equal(resolveDomains('eu').api, 'https://www.zohoapis.eu');
+const CLIENT_ID = '1000.ABCDEFGHIJKLMNOPQRST';
+const CLIENT_SECRET = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1';
+const CODE = '1000.0123456789abcdef0123456789abcdef.fedcba9876543210fedcba9876543210';
+
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+function ownRow(extra = {}) {
+  return {
+    id: 'int-1', authMode: 'self_client', region: 'in',
+    clientId: seal(CLIENT_ID), clientSecret: seal(CLIENT_SECRET), refreshToken: seal('1000.refresh.token'),
+    accessToken: null, tokenExpiry: null, ...extra
+  };
+}
+
+describe('regions', () => {
+  test('each data centre has its own accounts and API host; unknown falls back to .com', () => {
+    assert.equal(z.resolveDomains('in').accounts, 'https://accounts.zoho.in');
+    assert.equal(z.resolveDomains('.eu').api, 'https://www.zohoapis.eu');
+    assert.equal(z.resolveDomains('ca').accounts, 'https://accounts.zohocloud.ca');
+    assert.equal(z.resolveDomains('mars').region, 'com');
+    assert.equal(z.apiConsoleUrl('in'), 'https://api-console.zoho.in');
   });
 
-  test('a leading dot and case are tolerated; an unknown region falls back to .com', () => {
-    assert.equal(normalizeRegion('.IN'), 'in');
-    assert.equal(normalizeRegion('mars'), 'com');
-    assert.equal(resolveDomains('zz').api, 'https://www.zohoapis.com');
-  });
-
-  test('isZohoConfigured reflects the OAuth client env', () => {
-    assert.equal(isZohoConfigured(), true);
-    delete process.env.ZOHO_CLIENT_SECRET;
-    assert.equal(isZohoConfigured(), false);
+  test('KGT reads no Zoho client from the environment', () => {
+    assert.equal(z.isZohoConfigured, undefined);
+    assert.equal(z.authorizeUrl, undefined);
   });
 });
 
-describe('zohoAuth: getAccessToken', () => {
-  test('reuses a still-fresh stored token without refreshing', async () => {
-    const int = integration({ accessToken: encrypt('at-fresh'), tokenExpiry: new Date(NOW + 10 * 60 * 1000) });
+describe('missingScopes', () => {
+  test('a module counts as covered by .ALL, any scope on it, or ZohoCRM.modules.ALL', () => {
+    assert.deepEqual(z.missingScopes(null), []);
+    assert.deepEqual(z.missingScopes(['ZohoCRM.modules.ALL']), []);
+    assert.deepEqual(z.missingScopes(['ZohoCRM.modules.leads.CREATE', 'ZohoCRM.modules.contacts.ALL', 'ZohoCRM.modules.notes.ALL']), []);
+    assert.deepEqual(z.missingScopes(['ZohoCRM.modules.leads.ALL']), ['ZohoCRM.modules.contacts.ALL', 'ZohoCRM.modules.notes.ALL']);
+  });
+});
+
+describe('exchangeSelfClientCode', () => {
+  test('exchanges with the company\'s own client at its data centre, and takes the region Zoho names', async () => {
+    let call;
+    const fetchImpl = async (url, init) => {
+      call = { url, body: String(init.body) };
+      return json(200, { access_token: 'at', refresh_token: 'rt', expires_in: 3600, api_domain: 'https://www.zohoapis.eu', scope: 'ZohoCRM.modules.ALL' });
+    };
+    const out = await z.exchangeSelfClientCode({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, code: CODE, region: 'in', fetchImpl, now: 0 });
+    assert.equal(call.url, 'https://accounts.zoho.in/oauth/v2/token');
+    assert.match(call.body, /grant_type=authorization_code/);
+    assert.match(call.body, new RegExp(`client_id=${CLIENT_ID.replace('.', '\\.')}`));
+    assert.equal(out.region, 'eu');
+    assert.equal(out.refreshToken, 'rt');
+    assert.equal(out.tokenExpiry.getTime(), 3600 * 1000);
+    assert.deepEqual(out.scopes, ['ZohoCRM.modules.ALL']);
+  });
+
+  test('a badly shaped value never reaches Zoho', async () => {
     let called = false;
-    const r = await getAccessToken({ integration: int, fetchImpl: async () => { called = true; return {}; }, now: NOW });
-    assert.equal(r.accessToken, 'at-fresh');
-    assert.equal(r.refreshed, false);
-    assert.equal(r.apiDomain, 'https://www.zohoapis.in');
-    assert.equal(called, false, 'no network call when the token is fresh');
-  });
-
-  test('refreshes an expired token at the tenant data centre and persists it encrypted', async () => {
-    const int = integration({ accessToken: encrypt('at-old'), tokenExpiry: new Date(NOW - 1000) });
-    let seenUrl = null, saved = null;
-    const fetchImpl = async (url) => {
-      seenUrl = url;
-      return { ok: true, json: async () => ({ access_token: 'at-new', expires_in: 3600, api_domain: 'https://www.zohoapis.in' }) };
-    };
-    const prisma = { tenantCRMIntegration: { update: async ({ data }) => { saved = data; } } };
-    const r = await getAccessToken({ integration: int, prisma, fetchImpl, now: NOW });
-
-    assert.equal(r.accessToken, 'at-new');
-    assert.equal(r.refreshed, true);
-    assert.match(seenUrl, /^https:\/\/accounts\.zoho\.in\/oauth\/v2\/token$/, 'refresh hits the India accounts host');
-    assert.ok(saved, 'the refreshed token was persisted');
-    assert.notEqual(saved.accessToken, 'at-new', 'stored token is ciphertext, never plaintext');
-    assert.ok(saved.tokenExpiry instanceof Date);
-  });
-
-  test('a missing refresh token is a 400, not a crash', async () => {
-    const int = integration({ refreshToken: null });
-    await assert.rejects(() => getAccessToken({ integration: int, fetchImpl: async () => ({}), now: NOW }),
-      (e) => e instanceof CrmError && e.statusCode === 400);
-  });
-
-  test("Zoho's 200-with-error body is surfaced as a CrmError", async () => {
-    const int = integration({ tokenExpiry: new Date(NOW - 1) });
     await assert.rejects(
-      () => getAccessToken({ integration: int, fetchImpl: async () => ({ ok: true, json: async () => ({ error: 'invalid_code' }) }), now: NOW }),
-      (e) => e instanceof CrmError && /invalid_code/.test(e.message)
+      z.exchangeSelfClientCode({ clientId: 'nope', clientSecret: CLIENT_SECRET, code: CODE, region: 'in', fetchImpl: async () => { called = true; } }),
+      (err) => err.code === 'invalid_format'
     );
+    assert.equal(called, false);
   });
 
-  test('a 500 from the token endpoint is retryable; a 400 is not', async () => {
-    const int = integration({ tokenExpiry: new Date(NOW - 1) });
-    await assert.rejects(
-      () => getAccessToken({ integration: int, fetchImpl: async () => ({ ok: false, status: 500 }), now: NOW }),
-      (e) => e instanceof CrmError && e.retryable === true
-    );
-    await assert.rejects(
-      () => getAccessToken({ integration: int, fetchImpl: async () => ({ ok: false, status: 400 }), now: NOW }),
-      (e) => e instanceof CrmError && e.retryable === false
-    );
+  test('Zoho\'s 200-with-error words become plain messages', async () => {
+    for (const [error, code] of [['invalid_code', 'code_expired'], ['invalid_client', 'invalid_client'], ['invalid_scope', 'missing_scope'], ['weird_thing', 'provider_refused']]) {
+      await assert.rejects(
+        z.exchangeSelfClientCode({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, code: CODE, region: 'in', fetchImpl: async () => json(200, { error }) }),
+        (err) => err.code === code && !err.message.includes(CLIENT_SECRET),
+        error
+      );
+    }
   });
 
-  test('tokenIsFresh accounts for the expiry skew', () => {
-    assert.equal(tokenIsFresh({ accessToken: 'x', tokenExpiry: new Date(NOW + 10 * 60 * 1000) }, NOW), true);
-    assert.equal(tokenIsFresh({ accessToken: 'x', tokenExpiry: new Date(NOW + 1000) }, NOW), false, 'within the skew window = stale');
-    assert.equal(tokenIsFresh({ accessToken: null, tokenExpiry: new Date(NOW + 10 * 60 * 1000) }, NOW), false);
+  test('no refresh token is refused', async () => {
+    await assert.rejects(
+      z.exchangeSelfClientCode({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, code: CODE, region: 'in', fetchImpl: async () => json(200, { access_token: 'at' }) }),
+      (err) => err.code === 'no_refresh_token'
+    );
   });
 });
 
-describe('zohoAuth: single-flight refresh', () => {
-  const minted = (n) => ({ ok: true, json: async () => ({ access_token: `at-${n}`, expires_in: 3600, api_domain: 'https://www.zohoapis.in' }) });
-  const slowZoho = () => {
-    const counter = { refreshes: 0 };
-    const fetchImpl = async () => {
-      counter.refreshes += 1;
-      const n = counter.refreshes;
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      return minted(n);
-    };
-    return { counter, fetchImpl };
-  };
-  const countingPrisma = () => {
-    const counter = { saves: 0 };
-    return { counter, prisma: { tenantCRMIntegration: { update: async () => { counter.saves += 1; } } } };
-  };
-
-  test('concurrent callers for one integration share one refresh and one save', async () => {
-    const { counter, fetchImpl } = slowZoho();
-    const { counter: db, prisma } = countingPrisma();
-    const row = integration({ id: 'int-sf-1' });
-    const results = await Promise.all(Array.from({ length: 5 }, () => getAccessToken({ integration: row, prisma, fetchImpl, now: NOW })));
-    assert.equal(counter.refreshes, 1);
-    assert.equal(db.saves, 1);
-    assert.ok(results.every((r) => r.accessToken === 'at-1' && r.refreshed));
-    // Once it has settled, the next stale call refreshes again rather than reusing it.
-    await getAccessToken({ integration: row, prisma, fetchImpl, now: NOW });
-    assert.equal(counter.refreshes, 2);
+describe('verifySelfClientAccess', () => {
+  test('missing scopes are refused before any call', async () => {
+    let called = false;
+    await assert.rejects(
+      z.verifySelfClientAccess({ accessToken: 'at', region: 'in', scopes: ['ZohoCRM.modules.leads.ALL'], fetchImpl: async () => { called = true; } }),
+      (err) => err.code === 'missing_scope'
+    );
+    assert.equal(called, false);
   });
 
-  test('different integrations refresh independently', async () => {
-    const { counter, fetchImpl } = slowZoho();
-    await Promise.all([
-      getAccessToken({ integration: integration({ id: 'int-sf-a' }), fetchImpl, now: NOW }),
-      getAccessToken({ integration: integration({ id: 'int-sf-b' }), fetchImpl, now: NOW })
-    ]);
-    assert.equal(counter.refreshes, 2);
+  test('Leads and Contacts must be readable; the organisation name is best effort', async () => {
+    const urls = [];
+    const out = await z.verifySelfClientAccess({
+      accessToken: 'at', region: 'in', scopes: null,
+      fetchImpl: async (url) => { urls.push(url); return url.endsWith('/org') ? json(200, { org: [{ company_name: 'Acme', id: '9' }] }) : json(200, { data: [] }); }
+    });
+    assert.deepEqual(out, { orgName: 'Acme', orgId: '9' });
+    assert.ok(urls[0].startsWith('https://www.zohoapis.in/crm/'));
+
+    await assert.rejects(
+      z.verifySelfClientAccess({ accessToken: 'at', region: 'in', fetchImpl: async (url) => (url.includes('/Contacts') ? json(403, {}) : json(200, {})) }),
+      (err) => err.code === 'missing_scope' && /Contacts/.test(err.message)
+    );
+
+    const noOrg = await z.verifySelfClientAccess({ accessToken: 'at', region: 'in', fetchImpl: async (url) => (url.endsWith('/org') ? json(403, {}) : json(200, {})) });
+    assert.equal(noOrg.orgName, null);
+  });
+});
+
+describe('getAccessToken', () => {
+  test('an old KGT-app row is refused, even with a cached token', async () => {
+    await assert.rejects(
+      z.getAccessToken({ integration: { id: 'x', authMode: 'oauth', accessToken: seal('cached'), tokenExpiry: new Date(Date.now() + 3600e3) } }),
+      (err) => err.authFailure === true && /old KGT sign-in/.test(err.message)
+    );
   });
 
-  test('a failed refresh rejects every waiter and is not remembered', async () => {
+  test('a fresh stored token is reused without a refresh', async () => {
+    let called = false;
+    const out = await z.getAccessToken({
+      integration: ownRow({ accessToken: seal('cached-at'), tokenExpiry: new Date(Date.now() + 3600e3) }),
+      fetchImpl: async () => { called = true; }
+    });
+    assert.equal(out.accessToken, 'cached-at');
+    assert.equal(out.refreshed, false);
+    assert.equal(called, false);
+  });
+
+  test('an expired token is refreshed with the row\'s own client at its data centre and persisted sealed', async () => {
+    let body; const saved = [];
+    const prisma = { tenantCRMIntegration: { update: async ({ data }) => { saved.push(data); } } };
+    const out = await z.getAccessToken({
+      integration: ownRow({ id: 'int-refresh' }), prisma, now: 0,
+      fetchImpl: async (url, init) => { body = String(init.body); assert.equal(url, 'https://accounts.zoho.in/oauth/v2/token'); return json(200, { access_token: 'new-at', expires_in: 3600 }); }
+    });
+    assert.equal(out.accessToken, 'new-at');
+    assert.equal(out.refreshed, true);
+    assert.match(body, /grant_type=refresh_token/);
+    assert.match(body, /client_secret=a1b2c3/);
+    assert.notEqual(saved[0].accessToken, 'new-at');
+    assert.equal(unseal(saved[0].accessToken), 'new-at');
+  });
+
+  test('a refresh that Zoho refuses says to reconnect (revoked)', async () => {
+    await assert.rejects(
+      z.getAccessToken({ integration: ownRow({ id: 'int-revoked' }), fetchImpl: async () => json(200, { error: 'invalid_code' }) }),
+      (err) => err.code === 'revoked'
+    );
+  });
+
+  test('a row whose client can no longer be read asks for a reconnect', async () => {
+    await assert.rejects(
+      z.getAccessToken({ integration: ownRow({ id: 'int-bad', clientSecret: 'not-a-ciphertext' }), fetchImpl: async () => json(200, {}) }),
+      (err) => err.authFailure === true && /can no longer be read/.test(err.message)
+    );
+  });
+
+  test('concurrent callers share one refresh; force skips a fresh token', async () => {
     let calls = 0;
-    const failing = async () => { calls += 1; await new Promise((r) => setTimeout(r, 20)); return { ok: false, status: 401 }; };
-    const row = integration({ id: 'int-sf-fail' });
-    const outcomes = await Promise.allSettled([1, 2, 3].map(() => getAccessToken({ integration: row, fetchImpl: failing, now: NOW })));
-    assert.ok(outcomes.every((o) => o.status === 'rejected' && o.reason instanceof CrmError));
+    const fetchImpl = async () => { calls += 1; await new Promise((r) => setTimeout(r, 10)); return json(200, { access_token: `at-${calls}`, expires_in: 3600 }); };
+    const integration = ownRow({ id: 'int-shared' });
+    const [a, b] = await Promise.all([z.getAccessToken({ integration, fetchImpl }), z.getAccessToken({ integration, fetchImpl })]);
     assert.equal(calls, 1);
-    const { fetchImpl } = slowZoho();
-    assert.equal((await getAccessToken({ integration: row, fetchImpl, now: NOW })).accessToken, 'at-1');
-  });
+    assert.equal(a.accessToken, b.accessToken);
 
-  test('force skips a still-fresh stored token (Zoho just rejected it)', async () => {
-    const { counter, fetchImpl } = slowZoho();
-    const row = integration({ id: 'int-sf-force', accessToken: encrypt('old-token'), tokenExpiry: new Date(NOW + 30 * 60 * 1000) });
-    assert.equal((await getAccessToken({ integration: row, fetchImpl, now: NOW })).accessToken, 'old-token');
-    assert.equal(counter.refreshes, 0);
-    const forced = await getAccessToken({ integration: row, fetchImpl, now: NOW, force: true });
-    assert.equal(forced.accessToken, 'at-1');
-    assert.equal(counter.refreshes, 1);
+    const forced = await z.getAccessToken({ integration: ownRow({ id: 'int-force', accessToken: seal('old'), tokenExpiry: new Date(Date.now() + 3600e3) }), fetchImpl, force: true });
+    assert.equal(forced.refreshed, true);
+  });
+});
+
+describe('revokeRefreshToken', () => {
+  test('true when Zoho confirms, false on an error, never throws', async () => {
+    assert.equal(await z.revokeRefreshToken({ refreshToken: 'rt', region: 'in', fetchImpl: async (url) => { assert.match(url, /accounts\.zoho\.in\/oauth\/v2\/token\/revoke/); return json(200, {}); } }), true);
+    assert.equal(await z.revokeRefreshToken({ refreshToken: 'rt', region: 'in', fetchImpl: async () => json(200, { error: 'invalid' }) }), false);
+    assert.equal(await z.revokeRefreshToken({ refreshToken: 'rt', region: 'in', fetchImpl: async () => { throw new Error('down'); } }), false);
+    assert.equal(await z.revokeRefreshToken({ refreshToken: null, region: 'in' }), false);
   });
 });

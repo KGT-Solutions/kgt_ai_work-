@@ -6,6 +6,7 @@ const { usageBreakdowns } = require('../services/usageStats');
 const { conversationCounts } = require('../services/conversationStats');
 const { answerCache } = require('../engine/answerCache');
 const { parseBotPreference } = require('../services/shared/botScope');
+const { chatCapFor, MAX_CHAT_CAP } = require('../services/tenantChat');
 
 // KGT staff only — mounted behind requireOperator in app.js. The master
 // view across every client company, plus create / inspect / activate /
@@ -22,8 +23,14 @@ const TENANT_FIELDS = {
   id: true, slug: true, name: true, industryLabel: true, persona: true, active: true,
   outOfScopeMessage: true, minConfidence: true, signupEmail: true, botPreference: true, createdAt: true,
   // Subscription feature entitlements — operator-controlled (services/featureAccess.js).
-  entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true
+  entImageUpload: true, entVoiceInput: true, entSpeechToSpeech: true,
+  // This company's chat cap; null = the platform default (services/tenantChat.js chatCapFor).
+  chatRateLimitMax: true
 };
+
+// What a staff screen shows for the cap: the number in force, whether it is the
+// platform default, and the window it applies to.
+const withChatCap = (tenant) => ({ ...tenant, chatCap: chatCapFor(tenant) });
 
 // The plan-gated features an operator can switch on/off per subscription, mapped
 // to their Tenant entitlement columns. The tenant's own on/off lives separately
@@ -106,14 +113,14 @@ router.post('/', async (req, res) => {
 router.get('/', async (req, res) => {
   const tenants = await prisma.tenant.findMany({ orderBy: { createdAt: 'desc' }, select: TENANT_FIELDS });
   const metricsFor = await tenantMetrics(tenants.map((t) => t.id));
-  res.json(tenants.map((t) => ({ ...t, metrics: metricsFor(t.id) })));
+  res.json(tenants.map((t) => ({ ...withChatCap(t), metrics: metricsFor(t.id) })));
 });
 
 router.get('/:tenantId', async (req, res) => {
   const tenant = await prisma.tenant.findUnique({ where: { id: req.params.tenantId }, select: TENANT_FIELDS });
   if (!tenant) return res.status(404).json({ error: 'Tenant not found' });
   const metricsFor = await tenantMetrics([tenant.id]);
-  res.json({ ...tenant, metrics: metricsFor(tenant.id) });
+  res.json({ ...withChatCap(tenant), metrics: metricsFor(tenant.id) });
 });
 
 router.patch('/:tenantId', async (req, res) => {
@@ -143,12 +150,21 @@ router.patch('/:tenantId', async (req, res) => {
     if (typeof req.body[field] !== 'boolean') return res.status(400).json({ error: `${field} must be true or false` });
     data[field] = req.body[field];
   }
+  // The company's chat cap (AI-answered turns per window). null puts it back
+  // on the platform default.
+  if (req.body?.chatRateLimitMax !== undefined) {
+    const v = req.body.chatRateLimitMax;
+    if (v !== null && !(Number.isInteger(v) && v >= 1 && v <= MAX_CHAT_CAP)) {
+      return res.status(400).json({ error: `chatRateLimitMax must be a whole number from 1 to ${MAX_CHAT_CAP}, or null for the default` });
+    }
+    data.chatRateLimitMax = v;
+  }
 
   const updated = await prisma.tenant.update({ where: { id: tenant.id }, data, select: TENANT_FIELDS });
   // persona is part of both bots' prompts, and botPreference changes the
   // knowledge each bot answers from: answers cached under the old ones are stale.
   await answerCache.invalidateTenant(tenant.id);
-  res.json(updated);
+  res.json(withChatCap(updated));
 });
 
 // Staff acting inside one tenant: resolve it from the URL, then hand off to

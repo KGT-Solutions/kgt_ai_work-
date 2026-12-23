@@ -1,60 +1,31 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'next/router';
-import { Badge, Button, Card, CardHeader, Spinner } from '../ui';
+import { Button, Card, CardHeader, Field, Spinner } from '../ui';
 import { useToast } from '../ui/toast';
+import {
+  ActivityList, ConnectionSummary, CopyValue, FormError, Notice, SecretInput, StatusBadge, Steps, publicUrl, useFormError
+} from './integrationKit';
 
-// HubSpot CRM (Feature 9): connect a tenant's HubSpot account so captured leads
-// mirror into it as Contacts and lifecycle/lead-status changes mirror back. The
-// browser never sees OAuth tokens — "Connect" sends the user to HubSpot's consent
-// screen (authUrl from the API), and the backend callback stores the tokens and
-// redirects back here with ?hubspot=connected|error, which this turns into a toast.
-// One CRM per workspace, so connect is disabled while Zoho holds the slot.
+// HubSpot CRM, bring your own key: the company makes a Private App in ITS OWN
+// HubSpot account and pastes its access token. KGT checks it with HubSpot,
+// stores it encrypted for this company only and never shows it again (only
+// the last 4 characters). Captured leads become Contacts; status changes come
+// back through the company's own webhook address. One CRM per workspace, so
+// Connect is disabled while Zoho CRM holds the slot (blockedBy).
 
-const LOG_TONE = { SUCCESS: 'success', FAILED: 'danger', RETRYING: 'warning', PENDING: 'neutral' };
-const OP_LABEL = { 'lead.upsert': 'Contact synced', 'note.attach': 'Note attached', 'webhook.status': 'Status update' };
+const DOCS = 'https://developers.hubspot.com/docs/api/private-apps';
 
-function timeAgo(value) {
-  const then = new Date(value).getTime();
-  if (!Number.isFinite(then)) return '';
-  const s = Math.max(1, Math.round((Date.now() - then) / 1000));
-  if (s < 60) return `${s}s ago`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return new Date(value).toLocaleDateString();
-}
-
-function SyncLogRow({ log }) {
-  return (
-    <li className="flex items-center justify-between gap-3 py-2.5">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <Badge tone={LOG_TONE[log.status] || 'neutral'}>{log.status}</Badge>
-        <div className="min-w-0">
-          <p className="truncate text-[13px] text-fg-2">
-            {OP_LABEL[log.operation] || log.operation}
-            <span className="text-fg-3"> · {log.direction === 'inbound' ? 'from HubSpot' : 'to HubSpot'}</span>
-          </p>
-          {log.status === 'FAILED' && log.error?.message && (
-            <p className="truncate text-[11.5px] text-rose-300/90">{log.error.message}</p>
-          )}
-        </div>
-      </div>
-      <span className="shrink-0 text-[11.5px] text-fg-3">{timeAgo(log.createdAt)}</span>
-    </li>
-  );
-}
-
-export default function HubspotIntegration({ ws }) {
+export default function HubspotIntegration({ ws, onChange, refreshKey }) {
   const toast = useToast();
-  const router = useRouter();
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [connecting, setConnecting] = useState(false);
-  const [disconnecting, setDisconnecting] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(null); // 'connect' | 'disconnect'
+  const [activityKey, setActivityKey] = useState(0);
+  const [note, setNote] = useState(null); // what Disconnect says to do at HubSpot too
+  const { error, fail, clear, bad } = useFormError();
 
-  const load = useCallback(async ({ silent } = {}) => {
-    if (!silent) setLoading(true);
+  const load = useCallback(async () => {
     try {
       setStatus(await ws.getHubspotStatus());
     } catch (e) {
@@ -63,47 +34,45 @@ export default function HubspotIntegration({ ws }) {
       setLoading(false);
     }
   }, [ws, toast]);
+  // refreshKey: another card changed something (e.g. took the one CRM slot).
+  useEffect(() => { load(); }, [load, refreshKey]);
 
-  useEffect(() => { load(); }, [load]);
+  // Local activity reloads after every attempt; the page hears only of successes.
+  const changed = () => setActivityKey((k) => k + 1);
 
-  // The OAuth callback redirects back with ?hubspot=connected|error. Show the
-  // outcome, refresh status, then strip the query so a reload doesn't repeat it.
-  useEffect(() => {
-    if (!router.isReady) return;
-    const { hubspot, reason } = router.query;
-    if (hubspot !== 'connected' && hubspot !== 'error') return;
-    if (hubspot === 'connected') { toast.success('HubSpot CRM connected.'); load({ silent: true }); }
-    else if (reason === 'conflict') toast.error('Disconnect Zoho first — a workspace can connect one CRM at a time.');
-    else toast.error(`Couldn't connect HubSpot${reason ? ` (${reason})` : ''}. Please try again.`);
-    router.replace('/dashboard/integrations', undefined, { shallow: true });
-  }, [router.isReady, router.query.hubspot]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const connect = async () => {
-    setConnecting(true);
+  const connect = async (e) => {
+    e?.preventDefault();
+    setBusy('connect');
+    clear();
+    setNote(null);
     try {
-      const r = await ws.connectHubspot();
-      if (r?.authUrl) {
-        window.location.href = r.authUrl; // leave the SPA for HubSpot's consent screen
-        return; // keep the spinner while the browser navigates away
-      }
-      toast.success('HubSpot CRM connected.');
-      await load({ silent: true });
-    } catch (e) {
-      toast.error(e.message);
-      setConnecting(false);
+      const s = await ws.connectHubspot({ token: token.trim() });
+      setStatus(s);
+      setToken('');
+      setFormOpen(false);
+      toast.success(`HubSpot connected${s.accountLabel ? ` to ${s.accountLabel}` : ''}.`);
+      onChange?.();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(null);
+      changed();
     }
   };
 
   const disconnect = async () => {
-    setDisconnecting(true);
+    setBusy('disconnect');
     try {
-      await ws.disconnectHubspot();
-      toast.success('HubSpot CRM disconnected.');
-      await load({ silent: true });
-    } catch (e) {
-      toast.error(e.message);
+      const r = await ws.disconnectHubspot();
+      toast.success('HubSpot disconnected.');
+      onChange?.();
+      setNote(r?.note || null);
+      await load();
+    } catch (err) {
+      toast.error(err.message);
     } finally {
-      setDisconnecting(false);
+      setBusy(null);
+      changed();
     }
   };
 
@@ -113,77 +82,76 @@ export default function HubspotIntegration({ ws }) {
 
   const connected = !!status?.connected;
   const blockedBy = status?.blockedBy || null;
-  const logs = status?.recentLogs || [];
+  const showForm = !connected || formOpen;
+  const scopes = status?.requiredScopes || ['crm.objects.contacts.read', 'crm.objects.contacts.write'];
+  const webhook = publicUrl(status?.webhookPath);
 
   return (
     <Card className="overflow-hidden">
       <CardHeader
         title="HubSpot CRM"
-        description="Sync captured leads into HubSpot as Contacts and keep lead statuses in step with your sales team — in both directions."
+        description="Captured leads become HubSpot Contacts, with the chat summary as a note. Uses a Private App token from your own HubSpot account."
         icon={<span className="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold text-white" style={{ backgroundColor: '#FF7A59' }}>H</span>}
-        action={
-          <Badge tone={connected ? 'success' : 'neutral'} dot>
-            {connected ? 'Connected' : 'Not connected'}
-          </Badge>
-        }
+        action={<StatusBadge status={status} />}
       />
 
-      <div className="p-5 sm:p-6">
-        {/* Server-side OAuth app not configured: connecting can't work yet. */}
-        {status && !status.configured && (
-          <div className="mb-5 rounded-xl border border-amber-400/25 bg-amber-400/[0.07] px-4 py-3 text-[13px] leading-relaxed text-amber-100">
-            HubSpot isn't set up on this server yet. Ask your KGT administrator to configure the HubSpot OAuth app, then connect from here.
-          </div>
+      <div className="space-y-5 p-5 sm:p-6">
+        {!connected && blockedBy && (
+          <Notice>Zoho CRM is connected. A workspace uses one CRM at a time — disconnect Zoho CRM first to use HubSpot.</Notice>
         )}
-        {/* One CRM per workspace: another provider holds the slot. */}
-        {status && status.configured && !connected && blockedBy && (
-          <div className="mb-5 rounded-xl border border-brand-400/25 bg-brand-400/[0.06] px-4 py-3 text-[13px] leading-relaxed text-brand-100">
-            {blockedBy === 'ZOHO' ? 'Zoho' : blockedBy} CRM is connected. A workspace syncs with one CRM at a time — disconnect it above to switch to HubSpot.
-          </div>
+        {connected && status?.syncEnabled === false && (
+          <Notice>Connected. Sending leads is switched off on this server right now; status changes from HubSpot still apply.</Notice>
         )}
-        {/* Linked, but outbound sync is globally off. */}
-        {connected && status && !status.syncEnabled && (
-          <div className="mb-5 rounded-xl border border-brand-400/25 bg-brand-400/[0.06] px-4 py-3 text-[13px] leading-relaxed text-brand-100">
-            Connected. Automatic lead sync is currently turned off platform-wide — inbound status updates still apply, and outbound sync starts as soon as it's enabled.
+
+        {note && <Notice>{note}</Notice>}
+        <ConnectionSummary status={status} account={status?.accountLabel || (status?.portalId ? `HubSpot account ${status.portalId}` : null)} />
+
+        {connected && (
+          <div className="flex flex-wrap gap-2">
+            {!formOpen && <Button variant="secondary" onClick={() => { clear(); setFormOpen(true); }}>Replace token</Button>}
+            <Button variant="danger" onClick={disconnect} loading={busy === 'disconnect'} disabled={!!busy}>Disconnect</Button>
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <p className="max-w-xl text-[12.5px] leading-relaxed text-fg-3">
-            {connected
-              ? `Linked${status?.portalId ? ` to HubSpot account ${status.portalId}` : ''}. Tokens are stored encrypted and never shown in the dashboard.`
-              : "You'll be taken to HubSpot to grant access, then returned here. Tokens are stored encrypted and are never shown in the dashboard."}
-          </p>
-          <div className="flex items-center gap-3">
-            {connected ? (
-              <Button variant="secondary" onClick={disconnect} loading={disconnecting} disabled={disconnecting}>
-                {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+        {showForm && !blockedBy && (
+          <form onSubmit={connect} className="space-y-4 rounded-xl border border-white/[0.07] bg-white/[0.015] p-4">
+            <div>
+              <p className="mb-2 text-[13px] font-medium text-fg">Set up in HubSpot (about 2 minutes)</p>
+              <Steps steps={[
+                <>In HubSpot open <b>Settings → Integrations → Private Apps</b> (newer accounts: <b>Development → Legacy apps</b>) and click <b>Create a private app</b>. <a className="text-brand-300 hover:underline" href={DOCS} target="_blank" rel="noreferrer">HubSpot's guide</a></>,
+                <>Name it, for example <b>KGT Orb</b>.</>,
+                <>On the <b>Scopes</b> tab tick {scopes.map((s, i) => <span key={s}>{i ? ' and ' : ''}<code className="text-brand-100">{s}</code></span>)}.</>,
+                <>Click <b>Create app</b>, then on the <b>Auth</b> tab copy the <b>Access token</b> (it starts with <code>pat-</code>).</>,
+                'Paste it below and click Connect.'
+              ]} />
+            </div>
+            <Field label="Private App access token" htmlFor="hs-token" hint="Stored encrypted. After connecting only its last 4 characters are shown.">
+              <SecretInput id="hs-token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="pat-na1-…"
+                invalid={bad('token')} disabled={busy === 'connect'} />
+            </Field>
+            <FormError error={error} />
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" loading={busy === 'connect'} disabled={!token.trim() || !!busy}>
+                {connected ? 'Save new token' : 'Connect HubSpot'}
               </Button>
-            ) : (
-              <Button variant="primary" onClick={connect} loading={connecting}
-                disabled={connecting || !status?.configured || !!blockedBy}>
-                {connecting ? 'Redirecting…' : 'Connect HubSpot CRM'}
-              </Button>
-            )}
-          </div>
-        </div>
+              {connected && <Button variant="ghost" onClick={() => { setFormOpen(false); setToken(''); clear(); }}>Cancel</Button>}
+            </div>
+          </form>
+        )}
 
-        {/* Recent sync activity */}
-        <div className="mt-7 border-t border-white/[0.06] pt-5">
-          <div className="flex items-center justify-between">
-            <h4 className="text-[13px] font-semibold text-fg">Recent sync activity</h4>
-            <button type="button" onClick={() => load({ silent: true })}
-              className="text-[12px] font-medium text-fg-3 transition hover:text-fg">Refresh</button>
+        {connected && webhook && (
+          <div className="space-y-2 border-t border-white/[0.06] pt-5">
+            <p className="text-[13px] font-medium text-fg">Optional: bring status changes back from HubSpot</p>
+            <Steps steps={[
+              <>In the same Private App open the <b>Webhooks</b> tab and set <b>Target URL</b> to the address below.</>,
+              <>Create subscriptions for <b>Contact → property change</b> on <code>hs_lead_status</code> and on <code>lifecyclestage</code>.</>
+            ]} />
+            <CopyValue label="Target URL" value={webhook} secret hint="This address is unique to your workspace and works only for it. Keep it private." />
           </div>
-          {logs.length ? (
-            <ul className="mt-1 divide-y divide-white/[0.06]">
-              {logs.map((log) => <SyncLogRow key={log.id} log={log} />)}
-            </ul>
-          ) : (
-            <p className="mt-3 text-[13px] text-fg-3">
-              {connected ? 'No syncs yet. Activity appears here as leads are captured and statuses change.' : 'Connect your account to start syncing leads.'}
-            </p>
-          )}
+        )}
+
+        <div className="border-t border-white/[0.06] pt-5">
+          <ActivityList ws={ws} integration="hubspot" limit={5} title="Recent HubSpot activity" compact refreshKey={activityKey} />
         </div>
       </div>
     </Card>

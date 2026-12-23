@@ -1,6 +1,7 @@
 const defaultPrisma = require('../../lib/prisma');
 const { logger } = require('../../lib/logger');
-const { CrmError, getAccessToken, isZohoConfigured } = require('./zohoAuth');
+const { CrmError, getAccessToken } = require('./zohoAuth');
+const { recordSyncOutcome } = require('../shared/byokCredentials');
 
 // Resilient, bi-directional Zoho CRM sync. Everything here is designed to fail
 // safely: a Zoho outage, rate limit or bad token must never crash Express or
@@ -20,6 +21,7 @@ const { CrmError, getAccessToken, isZohoConfigured } = require('./zohoAuth');
 const API_VERSION = () => String(process.env.ZOHO_API_VERSION || 'v2').trim();
 const LEAD_SOURCE = () => String(process.env.ZOHO_LEAD_SOURCE || 'KGT Orb website').trim();
 const TIMEOUT_MS = 15000;
+const MAX_DESCRIPTION_CHARS = 30000; // Zoho Description is a long text field (32,000 characters)
 // Exponential-ish backoff for transient failures (rate limits, 5xx, timeouts),
 // matching the retry shape used for lead emails (services/leads.js).
 const RETRY_DELAYS_MS = String(process.env.CRM_SYNC_RETRY_DELAYS_MS || '1000,5000,15000')
@@ -30,9 +32,13 @@ const sleep = (ms) => new Promise((resolve) => { const t = setTimeout(resolve, m
 // (Not OAUTH_SCOPE_MISMATCH: a new token carries the same scopes, so a refresh can't fix it.)
 const AUTH_FAILURE_CODES = new Set(['INVALID_TOKEN', 'AUTHENTICATION_FAILURE']);
 
-/** Outbound CRM sync is turned on explicitly; off by default so it's inert until a tenant connects a CRM. */
+/**
+ * A global kill switch; on by default. A company connecting its own CRM IS the
+ * opt-in (nothing syncs for a company that has not connected one), so a server
+ * only sets CRM_SYNC_ENABLED=false to stop every CRM sync at once.
+ */
 function crmSyncEnabled() {
-  return String(process.env.CRM_SYNC_ENABLED || '').trim().toLowerCase() === 'true';
+  return String(process.env.CRM_SYNC_ENABLED || 'true').trim().toLowerCase() !== 'false';
 }
 
 // ── Zoho Lead_Status → our two-state LeadStatus. A rep engaging the lead in
@@ -145,7 +151,7 @@ async function searchLead({ apiDomain, token, email, phone, fetchImpl }) {
   return String(data.data[0].id);
 }
 
-const fieldMap = (fieldMapping = {}) => ({ email: 'Email', phone: 'Phone', name: 'Last_Name', source: 'Lead_Source', ...fieldMapping });
+const fieldMap = (fieldMapping = {}) => ({ email: 'Email', phone: 'Phone', name: 'Last_Name', source: 'Lead_Source', description: 'Description', ...fieldMapping });
 
 /** The Zoho fields that identify "the same person" for an upsert: the email, plus the phone when known. */
 function duplicateCheckFields(fieldMapping = {}, extra = {}) {
@@ -171,7 +177,12 @@ function identityFields({ lead, fieldMapping = {}, extra = {} }) {
 
 /** Build the Zoho Lead field payload, honouring the tenant's editable fieldMapping. */
 function leadFields({ lead, fieldMapping = {}, extra = {} }) {
-  return identityFields({ lead, fieldMapping, extra });
+  const fields = identityFields({ lead, fieldMapping, extra });
+  // What the visitor typed in the "Book consultancy" form goes to the lead's
+  // standard Description field, so the sales team sees the request on the lead.
+  const message = String(extra.message || '').trim();
+  if (message) fields[fieldMap(fieldMapping).description] = message.slice(0, MAX_DESCRIPTION_CHARS);
+  return fields;
 }
 
 /**
@@ -300,7 +311,6 @@ async function syncLeadToCrm({ tenant, lead, summary = null, extra = {} }, deps 
   const now = deps.now || Date.now();
 
   if (!crmSyncEnabled()) return { skipped: 'disabled' };
-  if (!isZohoConfigured()) return { skipped: 'unconfigured' };
 
   let integration;
   try {
@@ -311,6 +321,9 @@ async function syncLeadToCrm({ tenant, lead, summary = null, extra = {} }, deps 
   }
   if (!integration || !integration.isEnabled) return { skipped: 'no-integration' };
   if (integration.provider !== 'ZOHO') return { skipped: `provider-${integration.provider}` };
+  // Only the company's own Self Client is used. An old KGT-app row is never
+  // synced; the dashboard asks the company to connect again.
+  if (integration.authMode !== 'self_client') return { skipped: 'needs_reconnect' };
 
   const logId = await createSyncLog(prisma, {
     tenantId: tenant.id, integrationId: integration.id, leadId: lead.id, operation: 'lead.upsert'
@@ -348,10 +361,12 @@ async function syncLeadToCrm({ tenant, lead, summary = null, extra = {} }, deps 
     }).catch((err) => logger.warn(`[crm] could not mirror CRM id onto lead ${lead.id}: ${err.message}`));
 
     await updateSyncLog(prisma, logId, { status: 'SUCCESS', crmRecordId, attempts });
+    await recordSyncOutcome(prisma.tenantCRMIntegration, { id: integration.id }, null);
     logger.info(`[crm] lead ${lead.id} ${created ? 'created in' : 'updated in'} Zoho as ${crmRecordId} (tenant ${tenant.slug || tenant.id})`);
     return { synced: true, crmRecordId, created };
   } catch (err) {
     await updateSyncLog(prisma, logId, { status: 'FAILED', error: safeError(err) });
+    await recordSyncOutcome(prisma.tenantCRMIntegration, { id: integration.id }, err);
     logger.error(`[crm] ERROR: lead ${lead.id} sync FAILED (tenant ${tenant.slug || tenant.id}): ${err.message}`);
     return { synced: false, error: err.message };
   }
@@ -373,6 +388,9 @@ async function applyInboundStatus({ recordId, zohoStatus, tenantId = null, email
 
   const status = mapZohoStatus(zohoStatus);
   if (!status) return { updated: false, reason: 'unmapped-status' };
+  // Always one company: the webhook resolved it from that company's own token.
+  // Without one, nothing is matched (a record id alone could be any company's).
+  if (!tenantId) return { updated: false, reason: 'tenant-required' };
 
   try {
     const tenantScope = tenantId ? { tenantId } : {};

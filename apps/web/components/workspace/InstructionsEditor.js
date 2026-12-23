@@ -45,9 +45,11 @@ function describeSettings(v, presets) {
   return parts.length ? parts.join(' · ') : 'Default voice (no customisation)';
 }
 
-export default function InstructionsEditor({ ws }) {
+// bots: the deployed bots; a single-bot company edits its one assistant, with no picker.
+export default function InstructionsEditor({ ws, bots = ['support', 'sales'] }) {
   const toast = useToast();
-  const [bot, setBot] = useState('support');
+  const options = BOT_OPTIONS.filter((b) => bots.includes(b.value));
+  const [bot, setBot] = useState(() => options[0]?.value || 'support');
   const [data, setData] = useState(null); // current settings + preset catalog
   const [form, setForm] = useState(EMPTY_FORM);
   const [versions, setVersions] = useState([]);
@@ -125,7 +127,8 @@ export default function InstructionsEditor({ ws }) {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented label="Choose assistant" options={BOT_OPTIONS} value={bot} onChange={setBot} />
+        {options.length > 1 ? <Segmented label="Choose assistant" options={options} value={bot} onChange={setBot} />
+          : <h2 className="text-sm font-semibold text-fg">{options[0]?.label}</h2>}
         {data?.version > 0 && <span className="text-[12.5px] text-fg-3">Current: v{data.version}{data.updatedBy ? ` · by ${data.updatedBy}` : ''}</span>}
       </div>
 

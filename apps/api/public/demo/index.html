@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Orb demo website</title>
+  <link rel="stylesheet" href="/demo/demo.css">
+  <script src="/demo/demo.js" defer></script>
+</head>
+<body>
+  <!-- Demo bar: which bot is loaded, and the controls to change it. Not part of the sample site. -->
+  <div class="demobar" id="demobar" hidden>
+    <span class="demobar-tag">Orb demo</span>
+    <span class="demobar-who"><strong id="bar-company">…</strong> <code id="bar-slug"></code></span>
+    <div class="demobar-bots" role="group" aria-label="Bot">
+      <button type="button" data-bot="sales" id="bar-sales">Sales bot</button>
+      <button type="button" data-bot="support" id="bar-support">Support bot</button>
+    </div>
+    <span class="demobar-spacer"></span>
+    <button type="button" class="demobar-link" id="bar-copy">Copy link</button>
+    <button type="button" class="demobar-link" id="bar-switch">Switch bot</button>
+  </div>
+  <div class="notice" id="notice" hidden></div>
+
+  <!-- Setup: shown when the link carries no bot yet. -->
+  <main class="setup" id="setup" hidden>
+    <div class="setup-card">
+      <h1>Try your Orb on a sample website</h1>
+      <p class="muted">Enter a bot's details from your dashboard (<em>API keys</em> page). The bot then runs on this page exactly as it would on a real website.</p>
+      <form id="setup-form" autocomplete="off">
+        <label>Tenant ID (slug)
+          <input name="tenant" required placeholder="acme-a1b2c3" spellcheck="false">
+        </label>
+        <label>API key
+          <input name="key" required placeholder="tk_…" spellcheck="false">
+        </label>
+        <label>Bot
+          <select name="bot">
+            <option value="sales">Sales bot</option>
+            <option value="support">Support bot</option>
+          </select>
+        </label>
+        <label>Website (optional, shown on the page)
+          <input name="site" type="url" placeholder="https://www.example.com" spellcheck="false">
+        </label>
+        <button type="submit" class="btn">Open the demo website</button>
+      </form>
+      <div id="saved-wrap" hidden>
+        <h2>Bots you opened here before</h2>
+        <ul id="saved" class="saved"></ul>
+      </div>
+    </div>
+  </main>
+
+  <!-- The sample website the widget is placed on. Text is filled from the bot's company name. -->
+  <div id="site" hidden>
+    <header class="site-head">
+      <div class="wrap site-head-row">
+        <a class="logo" href="#top"><img id="site-logo" alt="" hidden><span id="site-name">Company</span></a>
+        <nav class="site-nav">
+          <a href="#features">Features</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#faq">FAQ</a>
+          <a href="#contact">Contact</a>
+        </nav>
+      </div>
+    </header>
+
+    <section class="hero" id="top">
+      <div class="wrap">
+        <p class="eyebrow">Sample website</p>
+        <h1>Welcome to <span class="company">Company</span></h1>
+        <p class="lead">This page stands in for your website so you can test your AI assistant before you install it. Click the chat button in the bottom-right corner and ask it anything about <span class="company">Company</span>.</p>
+        <p class="site-link" id="site-link" hidden>Trained from <a id="site-link-a" target="_blank" rel="noopener noreferrer"></a></p>
+        <div class="hero-actions">
+          <a class="btn" href="#pricing">See plans</a>
+          <a class="btn btn-ghost" href="#contact">Talk to us</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <h2>Why customers choose <span class="company">Company</span></h2>
+        <div class="grid3">
+          <article class="card"><h3>Fast answers</h3><p>Questions about products, services and policies are answered from the company's own content, day or night.</p></article>
+          <article class="card"><h3>Real people when needed</h3><p>When the assistant is unsure, it hands the conversation to the team so nobody is left waiting.</p></article>
+          <article class="card"><h3>Book in a minute</h3><p>Visitors can leave their details right in the chat to book a consultation or raise a ticket.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="pricing">
+      <div class="wrap">
+        <h2>Plans</h2>
+        <p class="muted">Placeholder plans. Ask the assistant for <span class="company">Company</span>'s real pricing.</p>
+        <div class="grid3">
+          <article class="card"><h3>Starter</h3><p class="price">—</p><p>For small teams getting started.</p></article>
+          <article class="card featured"><h3>Growth</h3><p class="price">—</p><p>For growing businesses.</p></article>
+          <article class="card"><h3>Enterprise</h3><p class="price">—</p><p>For larger organisations.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="wrap narrow">
+        <h2>Questions to try</h2>
+        <ul class="tries">
+          <li>What does <span class="company">Company</span> do?</li>
+          <li>How much does it cost?</li>
+          <li>I want to talk to a person.</li>
+          <li>I need help with my account.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section alt" id="contact">
+      <div class="wrap narrow">
+        <h2>Contact</h2>
+        <p>Use the chat in the corner: the assistant can take your details and pass them to the <span class="company">Company</span> team.</p>
+      </div>
+    </section>
+
+    <footer class="site-foot">
+      <div class="wrap">© <span id="year"></span> <span class="company">Company</span> · Sample page for testing the Orb assistant</div>
+    </footer>
+  </div>
+</body>
+</html>

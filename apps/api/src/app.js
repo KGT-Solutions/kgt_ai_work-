@@ -18,10 +18,7 @@ const tenantChatRoutes = require('./routes/tenantChat.routes');
 const publicRegisterRoutes = require('./routes/publicRegister.routes');
 const publicAuthRoutes = require('./routes/publicAuth.routes');
 const crmWebhookRoutes = require('./routes/crmWebhook.routes');
-const crmOAuthRoutes = require('./routes/crmOAuth.routes');
 const emailOAuthRoutes = require('./routes/emailOAuth.routes');
-const sheetsOAuthRoutes = require('./routes/sheetsOAuth.routes');
-const hubspotOAuthRoutes = require('./routes/hubspotOAuth.routes');
 const brandAssetRoutes = require('./routes/brandAssets.routes');
 const chatImageRoutes = require('./routes/chatImages.routes');
 
@@ -60,20 +57,35 @@ app.use(helmet({
 app.use(corsPolicy());
 // Default 100kb is too small for /public/register/complete, which carries up to
 // 25 reviewed pages (see MAX_PAGES_ON_COMPLETE / MAX_CONTENT_LEN there).
-// Inbound CRM webhooks (HubSpot, Feature 9) are signed over the EXACT request
-// bytes, so stash the raw body for those paths only — the signature can't be
-// re-derived from the parsed object. Scoped to /api/v1/webhooks/ to avoid holding
-// a second copy of every request body in memory.
-app.use(express.json({
-  limit: '10mb',
-  verify: (req, _res, buf) => {
-    if (req.originalUrl && req.originalUrl.startsWith('/api/v1/webhooks/')) req.rawBody = buf;
-  }
-}));
+// Inbound CRM webhooks carry the company's own token, not a body signature,
+// so no raw copy of the request body is kept.
+app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 // Tenant chat widget: customers embed it with one
 // <script src="{API_BASE}/widgets/tenant-chat-widget.js" data-tenant-id data-api-key> tag.
 app.use('/widgets', express.static(path.join(__dirname, '../public/widgets')));
+// Orb demo website (public/demo): a permanent sample page that loads the same
+// widget for any tenant named in its #fragment (tenant, key, bot), so a bot can
+// be tried "on a website" before it is installed. Its CSP widens helmet's
+// default only where the widget needs it: spoken replies play from data: audio,
+// and a brand logo may be hosted on the tenant's own https site.
+app.use('/demo', (req, res, next) => {
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "connect-src 'self'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' data: blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data: https:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+    "form-action 'none'"
+  ].join('; '));
+  res.setHeader('Permissions-Policy', 'microphone=(self)');
+  next();
+}, express.static(path.join(__dirname, '../public/demo')));
 
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
 
@@ -99,18 +111,12 @@ app.use('/api/v1/client', wrapRouterAsync(clientAuthRoutes));
 app.use('/api/v1/tenant-chat', wrapRouterAsync(tenantChatRoutes));
 app.use('/api/v1/public/register', wrapRouterAsync(publicRegisterRoutes));
 app.use('/api/v1/public/auth', wrapRouterAsync(publicAuthRoutes)); // signup email OTP
-// CRM OAuth consent callback — public (the browser lands here from Zoho),
-// authenticated by the signed state it carries (routes/crmOAuth.routes.js).
-app.use('/api/v1/public/crm', wrapRouterAsync(crmOAuthRoutes));
+// Zoho CRM, HubSpot, Zoho Desk, Freshdesk and Google Sheets have no sign-in
+// callback here: each company connects with its own key from the workspace
+// router (bring your own key), so KGT holds no app with those providers.
 // Email send OAuth consent callback — public, authenticated by the signed state
 // it carries (routes/emailOAuth.routes.js). Google / Microsoft land here.
 app.use('/api/v1/public/email', wrapRouterAsync(emailOAuthRoutes));
-// Google Sheets sync OAuth consent callback — public, authenticated by the signed
-// state it carries (Feature 8, routes/sheetsOAuth.routes.js).
-app.use('/api/v1/public/sheets', wrapRouterAsync(sheetsOAuthRoutes));
-// HubSpot CRM OAuth consent callback — public, authenticated by the signed state
-// it carries (Feature 9, routes/hubspotOAuth.routes.js).
-app.use('/api/v1/public/hubspot', wrapRouterAsync(hubspotOAuthRoutes));
 // Uploaded logos for the widget's <img> — public, content-addressed (brandAssets.routes.js).
 app.use('/api/v1/public/brand-assets', wrapRouterAsync(brandAssetRoutes));
 // Visitor-uploaded chat images for Chat Logs and lead alerts — content-addressed (chatImages.routes.js).

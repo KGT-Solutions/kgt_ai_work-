@@ -4,6 +4,7 @@ const { captureLead, confirmTicketContact, recentTurnsFor } = require('./leads')
 const { notifyTicketFiled } = require('./teamAlerts');
 const { syncTicketToCrm } = require('./crm/crmContact');
 const { fileSupportTicket } = require('../engine/ticketing');
+const { isBotDeployed, noteUndeployedBot, UNAVAILABLE_MESSAGE } = require('./botAccess');
 
 // The in-chat "connect" form the widget shows when the bot hands off: "Book
 // consultancy" on the sales bot, "Raise a ticket" on the support bot. It
@@ -136,6 +137,12 @@ async function submitConnectForm({ tenant, body, sandbox = false }) {
 
   // A test chat leaves no trace, exactly like the sandbox chat/ticket paths.
   if (sandbox) return { ok: true, kind, sandbox: true };
+
+  // A bot the company doesn't deploy takes no Lead or Ticket (services/botAccess.js).
+  if (!isBotDeployed(tenant, form.botType)) {
+    noteUndeployedBot(tenant, form.botType, 'form');
+    throw new ConnectFormError(UNAVAILABLE_MESSAGE, 403);
+  }
 
   try {
     const sessionId = await verifiedSessionId(tenant, form.sessionId, form.botType);

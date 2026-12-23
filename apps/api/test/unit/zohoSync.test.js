@@ -173,11 +173,18 @@ describe('zohoSync: syncLeadToCrm', () => {
       }
     };
   };
-  const enabledIntegration = { id: 'int-1', tenantId: 't1', provider: 'ZOHO', region: 'in', isEnabled: true, fieldMapping: {} };
+  const enabledIntegration = { id: 'int-1', tenantId: 't1', provider: 'ZOHO', authMode: 'self_client', region: 'in', isEnabled: true, fieldMapping: {} };
+
+  test('an old KGT-app row is never synced: needs_reconnect, and no call to Zoho', async () => {
+    process.env.CRM_SYNC_ENABLED = 'true';
+    const fetchImpl = async () => { throw new Error('must not call Zoho'); };
+    const r = await syncLeadToCrm({ tenant: { id: 't1' }, lead: lead() }, { prisma: fakePrisma({ ...enabledIntegration, authMode: 'oauth' }), getToken, fetchImpl });
+    assert.deepEqual(r, { skipped: 'needs_reconnect' });
+  });
   const getToken = async () => ({ accessToken: TOKEN, apiDomain: APID, refreshed: false });
 
-  test('no-ops when the feature flag is off', async () => {
-    delete process.env.CRM_SYNC_ENABLED;
+  test('no-ops when the kill switch is set (CRM_SYNC_ENABLED=false)', async () => {
+    process.env.CRM_SYNC_ENABLED = 'false';
     const r = await syncLeadToCrm({ tenant: { id: 't1' }, lead: lead() }, { prisma: fakePrisma(enabledIntegration), getToken });
     assert.deepEqual(r, { skipped: 'disabled' });
   });
@@ -247,10 +254,10 @@ describe('zohoSync: applyInboundStatus', () => {
     assert.equal(r.leadId, 'lead-2');
   });
 
-  test('refuses an email-only match when no tenant is known (no cross-tenant mutation)', async () => {
-    const prisma = fakePrisma([{ id: 'lead-9', tenantId: 't9', email: 'ana@x.com', crmRecordId: null, status: 'NEW' }]);
-    const r = await applyInboundStatus({ recordId: null, zohoStatus: 'Contacted', email: 'ana@x.com' }, { prisma });
-    assert.deepEqual(r, { updated: false, reason: 'email-match-needs-tenant' });
+  test('matches nothing when no company is known — not by email, not by record id (no cross-tenant mutation)', async () => {
+    const prisma = fakePrisma([{ id: 'lead-9', tenantId: 't9', email: 'ana@x.com', crmProvider: 'ZOHO', crmRecordId: 'z-9', status: 'NEW' }]);
+    assert.deepEqual(await applyInboundStatus({ recordId: null, zohoStatus: 'Contacted', email: 'ana@x.com' }, { prisma }), { updated: false, reason: 'tenant-required' });
+    assert.deepEqual(await applyInboundStatus({ recordId: 'z-9', zohoStatus: 'Contacted' }, { prisma }), { updated: false, reason: 'tenant-required' });
     assert.equal(prisma.state.updates.length, 0);
   });
 
@@ -270,14 +277,14 @@ describe('zohoSync: applyInboundStatus', () => {
 
   test('an unknown external record id is reported, not applied to an arbitrary row', async () => {
     const prisma = fakePrisma([]);
-    const r = await applyInboundStatus({ recordId: 'z-nope', zohoStatus: 'Contacted' }, { prisma });
+    const r = await applyInboundStatus({ recordId: 'z-nope', zohoStatus: 'Contacted', tenantId: 't1' }, { prisma });
     assert.deepEqual(r, { updated: false, reason: 'unmapped-record' });
     assert.equal(prisma.state.updates.length, 0);
   });
 });
 
 describe('zohoSync: a rejected access token is refreshed and retried once', () => {
-  const integration = { id: 'int-9', tenantId: 't1', provider: 'ZOHO', region: 'in', isEnabled: true, fieldMapping: {} };
+  const integration = { id: 'int-9', tenantId: 't1', provider: 'ZOHO', authMode: 'self_client', region: 'in', isEnabled: true, fieldMapping: {} };
   const prismaFor = () => {
     const state = { logs: [] };
     return {

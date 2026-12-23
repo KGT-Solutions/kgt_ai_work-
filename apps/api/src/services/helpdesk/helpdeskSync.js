@@ -2,8 +2,9 @@ const defaultPrisma = require('../../lib/prisma');
 const { logger } = require('../../lib/logger');
 const { withRetry } = require('../crm/zohoSync');
 const {
-  createFreshdeskTicket, createZohoDeskTicket, isZohoDeskConfigured
+  createFreshdeskTicket, createZohoDeskTicket
 } = require('./helpdeskClient');
+const { unseal, recordSyncOutcome, redact } = require('../shared/byokCredentials');
 
 // Mirror an escalated KGT ticket into the tenant's connected helpdesk (Feature
 // 5). Started fire-and-forget from engine/ticketing.js and domains/handoffActions
@@ -60,7 +61,27 @@ function buildPayload(ticket, { botType } = {}) {
   };
 }
 
-const safeError = (err) => ({ message: String(err?.message || err), statusCode: err?.statusCode });
+const safeError = (err) => ({ message: redact(String(err?.message || err)).slice(0, 500), statusCode: err?.statusCode, ...(err?.code ? { code: err.code } : {}) });
+
+// Creating a ticket is not idempotent: after a timeout or a plain 500 the
+// provider may already have opened it, and trying again would open a second
+// one. Only failures that mean the request was not taken are retried: the
+// provider limiting requests (429), the provider not reachable at all, or a
+// gateway that answered for it (502/503/504).
+const SAFE_RETRY_STATUSES = new Set([429, 502, 503, 504]);
+function safeToRetryCreate(err) {
+  if (err?.code === 'rate_limited' || err?.code === 'unreachable') return true;
+  const status = err?.providerStatus ?? err?.statusCode;
+  return SAFE_RETRY_STATUSES.has(status) && err?.code !== 'timeout';
+}
+async function createOnce(fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err && err.retryable && !safeToRetryCreate(err)) err.retryable = false;
+    throw err;
+  }
+}
 
 async function createLog(prisma, data) {
   try { return (await prisma.helpdeskSyncLog.create({ data })).id; } catch { return null; }
@@ -108,7 +129,15 @@ async function createHelpdeskTicket({ tenant, tenantId, ticket, botType = null }
     });
     return { skipped: 'no-contact-email' };
   }
-  if (integration.provider === 'zoho_desk' && !isZohoDeskConfigured()) return { skipped: 'unconfigured' };
+  // Only the company's own key is used (its Zoho Self Client or Freshdesk API
+  // key). A row made through the old KGT Zoho app is never synced; the
+  // dashboard asks the company to connect again.
+  const ownKey = integration.provider === 'zoho_desk' ? 'self_client' : 'api_key';
+  if (integration.authMode !== ownKey) return { skipped: 'needs_reconnect' };
+  // Did the company's key work? Recorded on the row (lastVerifiedAt / lastError)
+  // so the dashboard can say "needs attention"; a one-off data error or an
+  // outage is not a key problem and leaves the row as it was.
+  const noteOutcome = (err) => recordSyncOutcome(prisma.tenantHelpdeskIntegration, { id: integration.id }, err);
 
   const logId = await createLog(prisma, {
     tenantId: tid, integrationId: integration.id, ticketId: ticket.id, provider: integration.provider, status: 'PENDING'
@@ -116,15 +145,16 @@ async function createHelpdeskTicket({ tenant, tenantId, ticket, botType = null }
 
   let attempts = 0;
   try {
-    const run = () => (integration.provider === 'freshdesk'
-      ? createFreshdeskTicket({ domain: integration.freshdeskDomain, apiKey: decryptKey(integration.apiKey), ticket: payload, fetchImpl })
-      : createZohoDeskTicket({ integration, ticket: payload, fetchImpl, now }));
+    const run = () => createOnce(() => (integration.provider === 'freshdesk'
+      ? createFreshdeskTicket({ domain: integration.freshdeskDomain, apiKey: unseal(integration.apiKey, { integrationId: integration.id }), ticket: payload, fetchImpl })
+      : createZohoDeskTicket({ integration, ticket: payload, prisma, fetchImpl, now })));
     const { externalId } = await withRetry(run, (n, err) => {
       attempts += 1;
       logger.warn(`[helpdesk] ticket ${ticket.id} create retry ${n}: ${err.message}`);
     });
 
     await updateLog(prisma, logId, { status: 'SUCCESS', externalTicketId: externalId, attempts });
+    await noteOutcome(null);
     // Mirror the external id back onto the KGT ticket (best-effort).
     await prisma.supportTicket.update({
       where: { id: ticket.id }, data: { helpdeskProvider: integration.provider, helpdeskTicketId: externalId }
@@ -134,16 +164,10 @@ async function createHelpdeskTicket({ tenant, tenantId, ticket, botType = null }
     return { synced: true, provider: integration.provider, externalTicketId: externalId };
   } catch (err) {
     await updateLog(prisma, logId, { status: 'FAILED', attempts, error: safeError(err) });
+    await noteOutcome(err);
     logger.error(`[helpdesk] ERROR: ticket ${ticket.id} push FAILED (tenant ${tid}): ${err.message}`);
     return { synced: false, error: err.message };
   }
 }
 
-// Freshdesk API key is stored encrypted; decrypt lazily (require here to avoid a
-// cycle at load and to keep this module's surface small).
-function decryptKey(value) {
-  if (!value) return null;
-  try { return require('../../utils/encryption').decrypt(value); } catch { return null; }
-}
-
-module.exports = { createHelpdeskTicket, helpdeskSyncEnabled, buildPayload, renderTranscript };
+module.exports = { createHelpdeskTicket, helpdeskSyncEnabled, buildPayload, renderTranscript, safeToRetryCreate };

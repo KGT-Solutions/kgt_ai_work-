@@ -379,6 +379,13 @@ describe('crawler: Tier 1 URL gatekeeper + page quality', () => {
       assert.equal(isNoisyPath(new URL(`https://x.example${p}`)), false, `expected ${p} allowed`);
   });
 
+  test('a returns or refund policy page is content, not noise; a visitor\'s own returns list is', () => {
+    for (const p of ['/returns', '/pages/returns', '/support/returns', '/policies/refund-policy', '/returns-and-exchanges'])
+      assert.equal(isNoisyPath(new URL(`https://x.example${p}`)), false, `expected ${p} allowed`);
+    for (const p of ['/account/returns', '/my-account/returns', '/orders/123'])
+      assert.equal(isNoisyPath(new URL(`https://x.example${p}`)), true, `expected ${p} noisy`);
+  });
+
   test('isFocusPath flags content directories but not utility/pagination paths', () => {
     for (const p of ['/products/widget', '/collections/all', '/pages/about', '/blogs/news', '/courses/intro'])
       assert.equal(isFocusPath(new URL(`https://x.example${p}`)), true, `expected ${p} focus`);

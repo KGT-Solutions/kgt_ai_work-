@@ -116,3 +116,9 @@ docs/pdf/build/*-bleed.pdf
 docs/pdf/build/*-body.pdf
 docs/pdf/build/__pycache__/
 .DS_Store
+
+# AI evaluation reports (scripts/ai-eval.js): generated per run
+apps/api/eval/reports/
+
+# HubSpot config file
+hubspot.config.yml

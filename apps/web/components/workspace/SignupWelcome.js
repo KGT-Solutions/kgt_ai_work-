@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Card, SecretField } from '../ui';
 import EmbedSnippets from './EmbedSnippets';
+import { botsFor } from '../../lib/botPreferences';
 import { takeSignupHandoff } from '../../lib/signupHandoff';
 
 // The one-time post-signup welcome: the plaintext API key (stored only as a hash
@@ -22,16 +23,17 @@ export default function SignupWelcome({ tenant }) {
   }, [tenant?.slug]);
 
   if (!welcome) return null;
+  const bots = botsFor(tenant.botPreference);
   return (
     <Card className="mb-6 space-y-4 border-brand-400/25 p-5 shadow-glow">
       <div>
-        <h2 className="text-lg font-semibold text-fg">Your bots are live 🎉</h2>
+        <h2 className="text-lg font-semibold text-fg">{bots.length > 1 ? 'Your bots are live' : 'Your bot is live'} 🎉</h2>
         <p className="mt-1 text-[13px] text-fg-3">
           Trained on {welcome.documentsCreated} document{welcome.documentsCreated === 1 ? '' : 's'}. Copy your key now — it's shown only this once.
         </p>
       </div>
       <SecretField value={welcome.apiKey} label="Your API key" />
-      <EmbedSnippets slug={welcome.slug} apiKey={welcome.apiKey} />
+      <EmbedSnippets slug={welcome.slug} apiKey={welcome.apiKey} bots={bots} />
       <p className="text-[13px] text-fg-3">
         Lost your key later? Issue a new one in{' '}
         <Link href="/dashboard/keys" className="text-brand-300 hover:underline">API keys</Link>.

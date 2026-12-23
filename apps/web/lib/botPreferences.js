@@ -35,3 +35,12 @@ export const DEFAULT_BOT_PREFERENCE = 'both';
 export const botsFor = (preference) => (preference === 'support' || preference === 'sales' ? [preference] : ['support', 'sales']);
 
 export const botPreferenceLabel = (id) => ({ support: 'Support Bot only', sales: 'Sales Bot only', both: 'Support & Sales Bots' }[id] || 'Support & Sales Bots');
+
+// Integration events belong to a bot: lead.* come from the Sales bot, ticket.*
+// from the Support bot; anything else (chat.session.completed) from either.
+// Settings only offer the events a deployed bot can raise.
+const EVENT_BOT = { lead: 'sales', ticket: 'support' };
+export const eventBot = (event) => EVENT_BOT[String(event).split('.')[0]] || null;
+export const eventsFor = (bots, events) => events.filter((e) => !eventBot(e) || bots.includes(eventBot(e)));
+/** The event a new webhook / sheet starts with: a new lead, or a new ticket for Support-only. */
+export const defaultEventFor = (bots) => [bots.includes('sales') ? 'lead.created' : 'ticket.created'];

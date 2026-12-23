@@ -1,10 +1,12 @@
-import { API_KEY_PLACEHOLDER, embedSnippet } from '../../lib/api';
-import { CodeBlock, cx } from '../ui';
+import { API_KEY_PLACEHOLDER, embedSnippet, demoSiteUrl } from '../../lib/api';
+import { ButtonLink, CodeBlock, cx } from '../ui';
 import { IconBolt, IconShield } from '../ui/icons';
 
-// The two widget snippets every tenant gets: the Sales Bot for public pages
-// and the Support Bot for signed-in areas. Each snippet pins its bot with
-// data-bot, so the API answers with that bot's persona and knowledge weighting.
+// The widget snippets: the Sales Bot for public pages and the Support Bot for
+// signed-in areas — only those the company deploys (bots, from
+// Tenant.botPreference; omitted means both). Each snippet pins its bot with
+// data-bot, so the API answers with that bot's persona and knowledge weighting;
+// a snippet for a bot that isn't deployed is refused by the API.
 //
 // apiKey: the plaintext key when this browser holds one (just issued);
 // otherwise the snippets carry a placeholder the tenant swaps for their key.
@@ -28,11 +30,12 @@ const SNIPPETS = [
   }
 ];
 
-export default function EmbedSnippets({ slug, apiKey, className = '' }) {
+export default function EmbedSnippets({ slug, apiKey, bots = ['support', 'sales'], className = '' }) {
+  const shown = SNIPPETS.filter((s) => bots.includes(s.bot));
   return (
     <div className={cx('space-y-4', className)}>
-      <div className="grid gap-4 xl:grid-cols-2">
-        {SNIPPETS.map((s) => {
+      <div className={cx('grid gap-4', shown.length > 1 && 'xl:grid-cols-2')}>
+        {shown.map((s) => {
           const Icon = s.icon;
           return (
             <section key={s.bot} className="min-w-0 space-y-2">
@@ -43,13 +46,17 @@ export default function EmbedSnippets({ slug, apiKey, className = '' }) {
               </div>
               <p className="text-[13px] leading-relaxed text-fg-3">{s.where}</p>
               <CodeBlock filename={s.filename} code={embedSnippet(slug, apiKey, s.bot)} />
+              <ButtonLink href={demoSiteUrl(slug, apiKey, s.bot)} target="_blank" rel="noopener noreferrer" size="sm" variant="ghost">
+                Try it on the demo website ↗
+              </ButtonLink>
             </section>
           );
         })}
       </div>
       <p className="text-[12.5px] text-fg-3">
-        Paste a snippet just before <code className="text-fg-2">{'</body>'}</code>. Use one widget per page.
+        Paste {shown.length > 1 ? 'a' : 'the'} snippet just before <code className="text-fg-2">{'</body>'}</code>. Use one widget per page.
         {!apiKey && <> Replace <code className="text-fg-2">{API_KEY_PLACEHOLDER}</code> with one of your API keys.</>}
+        {!apiKey && <> The demo website asks for the key once, then remembers it in this browser.</>}
       </p>
     </div>
   );
