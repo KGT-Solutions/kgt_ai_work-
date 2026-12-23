@@ -13,7 +13,7 @@ const prisma = require('../../src/lib/prisma');
 const { resetStore } = require('../../src/lib/sharedStore');
 const { notifyTicketFiled, notifyLeadCaptured, resetAlertThrottle } = require('../../src/services/teamAlerts');
 
-const TENANT = { id: 't-flood', slug: 'acme', name: 'Acme', teamEmail: 'team@acme.test' };
+const TENANT = { id: 't-flood', slug: 'acme', name: 'Acme', signupEmail: 'team@acme.test' };
 const ticket = (i, over = {}) => ({ id: `t${i}`, query: 'Billing help', botType: 'support', sessionId: null, contactEmail: 'ana@x.com', ...over });
 
 let origFindMany;
@@ -23,6 +23,7 @@ beforeEach(async () => {
   await resetAlertThrottle();
   process.env.ALERT_TENANT_MAX_PER_HOUR = '3';
   prisma.tenantEmailSettings = { findUnique: async () => null };
+  prisma.tenantSmtpConfig = { findUnique: async () => null }; // no company mailbox (services/teamAlerts.js)
   origFindMany = prisma.chatMessage.findMany;
   prisma.chatMessage.findMany = async () => [];
 });

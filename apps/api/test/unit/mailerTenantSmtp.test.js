@@ -28,6 +28,24 @@ describe('mailer: per-tenant SMTP override', () => {
     assert.notEqual(r.via, 'tenant-smtp'); // used the platform path (dev-log here)
   });
 
+  test('tenantOnly: no tenant mailbox means nothing is sent, never the platform', async () => {
+    mock.method(tenantSmtp, 'resolveTenantTransport', async () => null);
+    const created = mock.method(nodemailer, 'createTransport', () => ({ sendMail: async () => { throw new Error('should not send'); }, close() {} }));
+    const r = await mailer.sendMail({ to: 'x@y.com', subject: 's', text: 't', tenantId: 't1', tenantOnly: true });
+    assert.deepEqual({ sent: r.sent, via: r.via, reason: r.reason, transient: r.transient },
+      { sent: false, via: 'none', reason: 'no-tenant-sender', transient: false });
+    assert.equal(created.mock.callCount(), 0);
+  });
+
+  test('tenantOnly still sends through the tenant SMTP when there is one', async () => {
+    let captured = null;
+    mock.method(tenantSmtp, 'resolveTenantTransport', async () => ({ config: { host: 'smtp.only.acme.com', port: 587 }, from: 'Acme <alerts@acme.com>' }));
+    mock.method(nodemailer, 'createTransport', () => ({ sendMail: async (opts) => { captured = opts; }, close() {} }));
+    const r = await mailer.sendMail({ to: 'x@y.com', subject: 's', text: 't', tenantId: 't1', tenantOnly: true });
+    assert.equal(r.via, 'tenant-smtp');
+    assert.equal(captured.from, 'Acme <alerts@acme.com>');
+  });
+
   test('without a tenantId, the tenant SMTP is never consulted', async () => {
     const spy = mock.method(tenantSmtp, 'resolveTenantTransport', async () => { throw new Error('should not be called'); });
     const r = await mailer.sendMail({ to: 'x@y.com', subject: 's', text: 't' });

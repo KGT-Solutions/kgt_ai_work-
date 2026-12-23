@@ -64,6 +64,7 @@ beforeEach(() => {
   prisma.tenantDocument = { findMany: async () => [] };
   prisma.tenantInstruction = { findUnique: async () => null };
   prisma.tenantEmailSettings = { findUnique: async () => null };
+  prisma.tenantSmtpConfig = { findUnique: async () => null }; // no company mailbox (services/teamAlerts.js)
 });
 
 // Drive one turn on the reused session s1.

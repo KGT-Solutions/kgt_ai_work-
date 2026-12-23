@@ -117,10 +117,9 @@ describe('tenant isolation (real PostgreSQL)', { skip: skipReason }, () => {
     assert.equal(after.summaryStatus, 'none', 'no summary run was started on their session');
     assert.equal(after.summary, 'Intent: Bravo secret plans');
 
-    assert.equal((await A.patch('/notifications', { teamEmail: 'alpha-team@example.test' })).status, 200);
-    assert.equal((await prisma.tenant.findUnique({ where: { id: b.tenant.id } })).teamEmail, null, 'only the caller\'s own setting changes');
-    const bravoSettings = await as(tokenB).get('/notifications');
-    assert.ok(!JSON.stringify(bravoSettings.body).includes('alpha-team'));
+    const alpha = (await A.get('/notifications')).body.recipients;
+    const bravo = (await as(tokenB).get('/notifications')).body.recipients;
+    assert.ok(alpha.every((e) => !bravo.includes(e)), 'each company sees only its own alert address');
   });
 
   test('the widget cannot end another company\'s conversation', async () => {

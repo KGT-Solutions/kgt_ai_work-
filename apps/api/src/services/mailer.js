@@ -178,11 +178,14 @@ function logFailure({ label, recipients, via, failure }) {
  *   devSummary: what to print in dev mode instead of the whole body
  *   tenantId: when set, send from this tenant's own SMTP if they have an
  *     enabled one (services/tenantSmtp.js); otherwise the platform SMTP is used.
+ *   tenantOnly: with tenantId, never fall back to the platform mailbox: a
+ *     tenant with no connected mailbox or SMTP gets { sent: false,
+ *     reason: 'no-tenant-sender' } (the visitor confirmation uses this).
  * @returns {Promise<{ sent: boolean, via: 'smtp'|'resend'|'tenant-smtp'|'dev-log'|'none', simulated?: true,
  *   reason?: string, transient?: boolean, error?: string }>}
  *   simulated: printed to the log in development, not delivered to anyone.
  */
-async function sendMail({ to, subject, text, html, replyTo, label, devSummary, tenantId }) {
+async function sendMail({ to, subject, text, html, replyTo, label, devSummary, tenantId, tenantOnly = false }) {
   const recipients = (Array.isArray(to) ? to : [to]).filter(Boolean);
   if (!recipients.length) return { sent: false, via: 'none', reason: 'no-recipient', transient: false, error: 'No recipient' };
 
@@ -225,6 +228,10 @@ async function sendMail({ to, subject, text, html, replyTo, label, devSummary, t
         logFailure({ label, recipients, via: 'tenant-smtp', failure });
         return { sent: false, via: 'tenant-smtp', reason: failure.reason, transient: failure.transient, error: failure.detail };
       }
+    }
+    if (tenantOnly) {
+      return { sent: false, via: 'none', reason: 'no-tenant-sender', transient: false,
+        error: 'The company has no mailbox set up in the Email section' };
     }
   }
 

@@ -51,7 +51,7 @@ const { getGuardrails, saveGuardrails, parseGuardrailsInput } = require('../serv
 const { featureAccess } = require('../services/featureAccess');
 const { LEADS_BOT_TYPE, TICKETS_BOT_TYPE, SUPPORT_TICKET_KINDS } = require('../services/recordStream');
 const { runSessionSummary, claimSession } = require('../services/chatSessions');
-const { teamRecipients, parseTeamEmail } = require('../services/teamAlerts');
+const { alertRecipients } = require('../services/teamAlerts');
 const instructions = require('../services/tenantInstructions');
 const escalationSvc = require('../services/escalation');
 const helpdeskSettings = require('../services/helpdesk/helpdeskSettings');
@@ -2159,23 +2159,14 @@ router.post('/retention/purge', async (req, res, next) => {
 });
 
 // ── Team alerts (services/teamAlerts.js): who gets "new lead" and "needs
-// attention" emails. teamEmail null = the defaults; recipients is who
-// actually gets them right now.
+// attention" emails. Read-only: they go to the mailbox set up in the Email
+// section (else the signup email), so there is nothing to change here.
+// source: 'email-section' | 'signup' | 'users' | 'none'.
 router.get('/notifications', async (req, res) => {
   const tenant = await prisma.tenant.findUnique({
-    where: { id: req.tenant.id }, select: { id: true, teamEmail: true, signupEmail: true }
+    where: { id: req.tenant.id }, select: { id: true, signupEmail: true }
   });
-  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant) });
-});
-
-// Body: { teamEmail: "a@x.com, b@x.com" | "" }
-router.patch('/notifications', async (req, res) => {
-  const parsed = parseTeamEmail(req.body?.teamEmail);
-  if (!parsed.ok) return res.status(400).json({ error: parsed.error });
-  const tenant = await prisma.tenant.update({
-    where: { id: req.tenant.id }, data: { teamEmail: parsed.value }, select: { id: true, teamEmail: true, signupEmail: true }
-  });
-  res.json({ teamEmail: tenant.teamEmail, recipients: await teamRecipients(tenant) });
+  res.json(await alertRecipients(tenant));
 });
 
 // All-time totals plus the per-bot breakdown (services/usageStats.js):

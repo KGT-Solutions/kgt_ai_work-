@@ -301,23 +301,24 @@ describe('improvements', () => {
 });
 
 describe('notifications', () => {
-  let tenant;
+  let tenant, smtpRow;
   beforeEach(() => {
-    tenant = { id: TENANT_ID, teamEmail: null, signupEmail: 'owner@acme.test' };
+    tenant = { id: TENANT_ID, signupEmail: 'owner@acme.test' };
+    smtpRow = null;
     prisma.tenant.findUnique = async () => ({ ...tenant });
-    prisma.tenant.update = async ({ data }) => Object.assign(tenant, data);
+    prisma.tenantEmailSettings = { findUnique: async () => null };
+    prisma.tenantSmtpConfig = { findUnique: async () => smtpRow };
   });
-  const patch = (teamEmail) => fetch(`${base}/notifications`, {
-    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ teamEmail })
-  });
+  const useMailbox = () => { smtpRow = { isEnabled: true, smtpHost: 'smtp.gmail.com', smtpPass: 'sealed', smtpFrom: 'sales@acme.test' }; };
 
-  test('defaults to the signup email; a team address overrides it; empty goes back to the default', async () => {
-    assert.deepEqual((await (await fetch(`${base}/notifications`)).json()).recipients, ['owner@acme.test']);
-    const set = await (await patch('Sales@Acme.test, ops@acme.test')).json();
-    assert.equal(set.teamEmail, 'sales@acme.test, ops@acme.test');
-    assert.deepEqual(set.recipients, ['sales@acme.test', 'ops@acme.test']);
-    assert.deepEqual((await (await patch('')).json()).recipients, ['owner@acme.test']);
-    assert.equal((await patch('nope')).status, 400);
+  test('read-only: the Email-section mailbox, else the signup email; there is nothing to change', async () => {
+    assert.deepEqual(await (await fetch(`${base}/notifications`)).json(), { recipients: ['owner@acme.test'], source: 'signup' });
+    useMailbox();
+    assert.deepEqual(await (await fetch(`${base}/notifications`)).json(), { recipients: ['sales@acme.test'], source: 'email-section' });
+    const patch = await fetch(`${base}/notifications`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ teamEmail: 'x@y.test' })
+    });
+    assert.equal(patch.status, 404, 'the Change option is gone');
   });
 
   test('a lead alert goes to exactly the recipients shown here, replying to the visitor', async () => {
@@ -341,8 +342,8 @@ describe('notifications', () => {
 
     assert.deepEqual(await alertTo(), await shown()); // the signup email by default
     assert.deepEqual(await alertTo(), ['owner@acme.test']);
-    await patch('sales@acme.test, ops@acme.test');
+    useMailbox();
     assert.deepEqual(await alertTo(), await shown());
-    assert.deepEqual(await alertTo(), ['sales@acme.test', 'ops@acme.test']);
+    assert.deepEqual(await alertTo(), ['sales@acme.test']);
   });
 });

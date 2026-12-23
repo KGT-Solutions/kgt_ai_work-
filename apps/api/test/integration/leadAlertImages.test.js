@@ -12,7 +12,7 @@ const prisma = require('../../src/lib/prisma');
 const { resetStore } = require('../../src/lib/sharedStore');
 const { notifyLeadCaptured, resetAlertThrottle } = require('../../src/services/teamAlerts');
 
-const TENANT = { id: 't-alert', slug: 'acme', name: 'Acme', teamEmail: 'team@acme.test' };
+const TENANT = { id: 't-alert', slug: 'acme', name: 'Acme', signupEmail: 'team@acme.test' };
 const LEAD = { id: 'l1', botType: 'support', email: 'ana@x.com', sessionId: 'sess-1' };
 const KEY = 'f'.repeat(32);
 
@@ -24,6 +24,7 @@ beforeEach(async () => {
   // Per-email toggle lookup (Feature 10): keep this test hermetic — default to
   // "enabled" without touching a real database.
   prisma.tenantEmailSettings = { findUnique: async () => null };
+  prisma.tenantSmtpConfig = { findUnique: async () => null }; // no company mailbox (services/teamAlerts.js)
   origFindMany = prisma.chatMessage.findMany;
   prisma.chatMessage.findMany = async () => [
     { role: 'user', content: '(image attached)', imageKeys: [KEY] },

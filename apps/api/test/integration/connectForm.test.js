@@ -105,6 +105,7 @@ beforeEach(() => {
     return lead ? { ...lead, tenant: { name: TENANT.name, industryLabel: TENANT.industryLabel } } : null;
   };
   prisma.tenantEmailSettings = { findUnique: async () => null };
+  prisma.tenantSmtpConfig = { findUnique: async () => null }; // no company mailbox (services/teamAlerts.js)
   prisma.tenantUser.findMany = async () => [];
 });
 
@@ -146,7 +147,7 @@ describe('Raise a ticket (support)', () => {
     assert.equal(tickets.length, 1, 'the double-click window (engine/ticketing.js) collapses the resubmits onto one ticket');
     assert.equal(alertMock.mock.callCount(), 1, 'the team is alerted once');
     assert.equal(crmMock.mock.callCount(), 1, 'the CRM is pushed once');
-    assert.equal(confirmationsTo('visitor@example.com'), 0, 'no conversation behind it: nobody is emailed');
+    assert.equal(confirmationsTo('visitor@example.com'), 1, 'thanked once, even with no conversation behind it');
     await submitConnectForm({ tenant: TENANT, body: form({ email: 'someone.else@example.com' }) });
     await settle();
     assert.equal(tickets.length, 2, 'a different address is its own ticket');
@@ -203,34 +204,42 @@ describe('Raise a ticket (support)', () => {
 });
 
 describe('confirmation email abuse guards', () => {
-  test('a form with no conversation is saved and the team alerted, but the address is not emailed', async () => {
+  test('a form with no conversation is saved, the team alerted and the visitor thanked', async () => {
     const out = await submitConnectForm({ tenant: TENANT, body: form({ email: 'stranger@example.com' }) });
     await settle();
     assert.equal(out.ok, true, 'the visitor still sees "submitted"');
     assert.equal(tickets.length, 1);
     assert.equal(alertMock.mock.callCount(), 1, 'the team still hears about it');
-    assert.equal(confirmationsTo('stranger@example.com'), 0);
+    assert.equal(confirmationsTo('stranger@example.com'), 1);
   });
 
-  test('a verified conversation where the visitor never typed does not mail either', async () => {
-    await submitConnectForm({ tenant: TENANT, body: form({ sessionId: 'sess-silent', email: 'stranger@example.com' }) });
+  test("the thank-you goes only from the company's own mailbox, never KGT's", async () => {
+    await submitConnectForm({ tenant: TENANT, body: form({ email: 'ticket@example.com' }) });
+    await submitConnectForm({ tenant: TENANT, body: form({ botType: 'sales', email: 'lead@example.com' }) });
     await settle();
-    assert.equal(tickets[0].sessionId, 'sess-silent', 'the session is still attached');
-    assert.equal(confirmationsTo('stranger@example.com'), 0);
+    const sends = sendMailMock.mock.calls.map((c) => c.arguments[0]);
+    for (const to of ['ticket@example.com', 'lead@example.com']) {
+      const mail = sends.find((m) => m.to === to);
+      assert.ok(mail, `${to} is thanked`);
+      assert.equal(mail.tenantId, TENANT.id);
+      assert.equal(mail.tenantOnly, true, 'no fallback to the platform mailbox');
+    }
   });
 
-  test("a sessionId borrowed from another company's chat does not count as a visitor turn", async () => {
+  test("a sessionId borrowed from another company's chat is dropped, the visitor is still thanked once", async () => {
     await submitConnectForm({ tenant: TENANT, body: form({ sessionId: OTHER_TENANT_SESSION, email: 'stranger@example.com' }) });
     await settle();
-    assert.equal(confirmationsTo('stranger@example.com'), 0);
+    assert.equal(tickets[0].sessionId, null);
+    assert.equal(confirmationsTo('stranger@example.com'), 1);
   });
 
-  test('sales: no conversation -> lead kept, no email; a real conversation -> confirmed', async () => {
+  test('sales: with or without a conversation, the lead is kept and the visitor thanked; the cooldown stops a repeat', async () => {
     await submitConnectForm({ tenant: TENANT, body: form({ botType: 'sales', email: 'cold@example.com' }) });
     await submitConnectForm({ tenant: TENANT, body: form({ botType: 'sales', sessionId: 'sess-sales', email: 'warm@example.com' }) });
+    await submitConnectForm({ tenant: TENANT, body: form({ botType: 'sales', email: 'cold@example.com', message: 'again' }) });
     await settle();
-    assert.equal(leads.length, 2);
-    assert.equal(confirmationsTo('cold@example.com'), 0);
+    assert.equal(leads.length >= 2, true);
+    assert.equal(confirmationsTo('cold@example.com'), 1, 'per-address cooldown');
     assert.equal(confirmationsTo('warm@example.com'), 1);
   });
 

@@ -23,8 +23,10 @@ function imageLinks(tenantId, message) {
 //   - lead captured: a visitor left their email in a chat (services/leads.js);
 //   - needs attention: the bot handed the visitor off to a person
 //     (services/tenantChat.js).
-// Recipients: Tenant.teamEmail, else the signup email, else the tenant's
-// dashboard users. Visitor-typed text goes only to these addresses, which the
+// Recipients: the mailbox the company set up in the Email section (connected
+// Google/Microsoft account, else its custom SMTP From address), else the
+// signup email, else the tenant's dashboard users. (Tenant.teamEmail is no
+// longer read or set.) Visitor-typed text goes only to these addresses, which the
 // tenant controls — never to an address typed into the chat.
 //
 // The widget is public, so anyone can make the bot hand off over and over.
@@ -81,28 +83,59 @@ function resetAlertThrottle() {
 
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 
-/** @returns {Promise<string[]>} who on the tenant's team gets alerts; may be empty */
-async function teamRecipients(tenant) {
-  const configured = String(tenant.teamEmail || '').split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(isEmail);
-  if (configured.length) return configured.slice(0, MAX_RECIPIENTS);
-  if (tenant.signupEmail && isEmail(tenant.signupEmail)) return [tenant.signupEmail.toLowerCase()];
-  const users = await prisma.tenantUser.findMany({
-    where: { tenantId: tenant.id }, orderBy: { createdAt: 'asc' }, take: MAX_RECIPIENTS, select: { email: true }
-  });
-  return users.map((u) => u.email).filter(isEmail);
+/** "Acme Support <help@acme.com>" or "help@acme.com" → "help@acme.com"; anything else → null. */
+function addressOf(raw) {
+  const s = String(raw || '').trim();
+  const angled = s.match(/<([^<>\s]+)>\s*$/);
+  const addr = (angled ? angled[1] : s).trim().toLowerCase();
+  return isEmail(addr) && addr.length <= 254 ? addr : null;
 }
 
 /**
- * A comma-separated list of up to 5 addresses, or '' to clear (use the defaults).
- * @returns {{ ok: true, value: string|null } | { ok: false, error: string }}
+ * The mailbox the company set up in the Email section: a connected Google /
+ * Microsoft account first (the same precedence services/mailer.js sends with),
+ * else its enabled custom SMTP's From address. Reads the stored rows only —
+ * no token refresh, no decryption — so it's cheap for the dashboard to show.
+ * @returns {Promise<string|null>}
  */
-function parseTeamEmail(raw) {
-  const parts = String(raw ?? '').split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
-  if (!parts.length) return { ok: true, value: null };
-  if (parts.length > MAX_RECIPIENTS) return { ok: false, error: `Up to ${MAX_RECIPIENTS} addresses` };
-  const bad = parts.find((e) => !isEmail(e) || e.length > 254);
-  if (bad) return { ok: false, error: `"${bad}" is not a valid email address` };
-  return { ok: true, value: [...new Set(parts)].join(', ') };
+async function emailSectionMailbox(tenantId) {
+  if (!tenantId) return null;
+  try {
+    const [oauth, smtp] = await Promise.all([
+      prisma.tenantEmailSettings.findUnique({ where: { tenantId } }),
+      prisma.tenantSmtpConfig.findUnique({ where: { tenantId } })
+    ]);
+    const connected = oauth && oauth.provider && oauth.refreshToken && oauth.authMode === 'own_client' &&
+      oauth.clientId && oauth.clientSecret;
+    const fromOauth = connected ? addressOf(oauth.oauthEmail) : null;
+    if (fromOauth) return fromOauth;
+    if (smtp && smtp.isEnabled && smtp.smtpHost && smtp.smtpPass) return addressOf(smtp.smtpFrom) || addressOf(smtp.smtpUser);
+  } catch (err) {
+    logger.warn(`[alerts] could not read the Email-section mailbox (tenant ${tenantId}): ${err.message}`);
+  }
+  return null;
+}
+
+/**
+ * Who gets the team alerts, and why: the Email-section mailbox; with none set
+ * up, the signup email; failing that, the first dashboard users.
+ * @returns {Promise<{ recipients: string[], source: 'email-section'|'signup'|'users'|'none' }>}
+ */
+async function alertRecipients(tenant) {
+  const mailbox = await emailSectionMailbox(tenant.id);
+  if (mailbox) return { recipients: [mailbox], source: 'email-section' };
+  const signup = addressOf(tenant.signupEmail);
+  if (signup) return { recipients: [signup], source: 'signup' };
+  const users = await prisma.tenantUser.findMany({
+    where: { tenantId: tenant.id }, orderBy: { createdAt: 'asc' }, take: MAX_RECIPIENTS, select: { email: true }
+  });
+  const emails = users.map((u) => addressOf(u.email)).filter(Boolean);
+  return emails.length ? { recipients: emails, source: 'users' } : { recipients: [], source: 'none' };
+}
+
+/** @returns {Promise<string[]>} who on the tenant's team gets alerts; may be empty */
+async function teamRecipients(tenant) {
+  return (await alertRecipients(tenant)).recipients;
 }
 
 // ── Email bodies
@@ -189,7 +222,7 @@ async function recentTranscript(tenantId, sessionId) {
 async function send({ tenant, kind, mail, replyTo, now }) {
   const to = await teamRecipients(tenant);
   if (!to.length) {
-    logger.warn(`[alerts] ${kind} NOT sent (tenant ${tenant.slug || tenant.id}): no team email, signup email or dashboard user to send it to`);
+    logger.warn(`[alerts] ${kind} NOT sent (tenant ${tenant.slug || tenant.id}): no Email-section mailbox, signup email or dashboard user to send it to`);
     return { sent: false, reason: 'no-recipient' };
   }
   await recordSend(tenant.id);
@@ -376,6 +409,7 @@ module.exports = {
   notifyIfNeedsAttention,
   needsAttention,
   teamRecipients,
-  parseTeamEmail,
+  alertRecipients,
+  emailSectionMailbox,
   resetAlertThrottle
 };

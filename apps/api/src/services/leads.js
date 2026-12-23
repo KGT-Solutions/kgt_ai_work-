@@ -209,6 +209,11 @@ async function deliver({ kind, tenant, lead, send }) {
       logger.info(`[leads] ${kind} sent via ${result.via} (${where})${attempt ? ` after ${attempt + 1} attempts` : ''}`);
       return result;
     }
+    if (result.reason === 'no-tenant-sender') {
+      logger.warn(`[leads] ${kind} NOT sent (${where}): the company has no mailbox set up in the Email section, ` +
+        "and visitor emails never go out from KGT's mailbox.");
+      return result;
+    }
     const delay = result.transient ? RETRY_DELAYS_MS[attempt] : undefined;
     logger.error(`[leads] ERROR: ${kind} FAILED (${where}): ${result.reason || 'unknown'}` +
       (delay !== undefined ? ` — retrying in ${Math.round(delay / 1000)}s (attempt ${attempt + 1} of ${RETRY_DELAYS_MS.length + 1})` : ' — giving up'));
@@ -245,7 +250,7 @@ async function sendConfirmation({ tenant, lead }) {
     kind: 'visitor confirmation email', tenant, lead,
     send: () => sendMail({
       to: lead.email, ...mail, label: `visitor confirmation, lead ${lead.id}`,
-      tenantId: tenant.id, // send from the tenant's own SMTP when they have one (services/mailer.js)
+      tenantId: tenant.id, tenantOnly: true, // only from the company's own mailbox, never KGT's (services/mailer.js)
       devSummary: `(lead confirmation, ${lead.botType} bot, tenant ${tenant.slug}, ${recap.length} recapped answer${recap.length === 1 ? '' : 's'})`
     })
   });
@@ -288,7 +293,7 @@ async function sendVisitorConfirmation({ tenant, botType, email, sessionId = nul
       kind: 'visitor confirmation email', tenant, lead: { id: ref, botType },
       send: () => sendMail({
         to: email, ...mail, label: `visitor confirmation, ${ref}`,
-        tenantId: tenant.id, // the tenant's own connected account / SMTP when they have one
+        tenantId: tenant.id, tenantOnly: true, // the company's own connected account / SMTP only, never KGT's
         devSummary: `(${ref} confirmation, ${botType} bot, tenant ${tenant.slug}, ${recap.length} recapped answer${recap.length === 1 ? '' : 's'})`
       })
     });

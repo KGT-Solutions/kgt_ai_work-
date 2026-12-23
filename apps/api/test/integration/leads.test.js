@@ -92,7 +92,7 @@ beforeEach(async () => {
     for (const s of hit) Object.assign(s, data);
     return { count: hit.length };
   };
-  prisma.tenantUser.findMany = async () => []; // no dashboard users: team alerts need a teamEmail
+  prisma.tenantUser.findMany = async () => []; // no dashboard users: team alerts go to the signup email here
   await resetAlertThrottle();
   prisma.chatMessage.findMany = async ({ where, take }) => {
     const rows = messages.filter((m) => m.sessionId === where.sessionId && (!where.role || m.role === where.role) &&
@@ -111,6 +111,7 @@ beforeEach(async () => {
   // hermetic (no real DB) — default to "nothing set", i.e. stock behaviour.
   prisma.tenantInstruction = { findUnique: async () => null };
   prisma.tenantEmailSettings = { findUnique: async () => null };
+  prisma.tenantSmtpConfig = { findUnique: async () => null }; // no company mailbox (services/teamAlerts.js)
   invalidateTenantKnowledge(TENANT.id);
   prisma.supportTicket.create = async ({ data }) => { const t = { id: `t${tickets.length + 1}`, ...data }; tickets.push(t); return t; };
   prisma.supportTicket.findFirst = async ({ where }) => tickets.find((t) => matches(t, where)) || null;
@@ -186,7 +187,7 @@ describe('recap of the bot\'s answers', () => {
 
   test("the tenant's team gets a lead alert with the AI summary that replies straight to the visitor; only for a new lead", async () => {
     chat();
-    const tenant = { ...TENANT, teamEmail: 'team@acme.test' };
+    const tenant = { ...TENANT, signupEmail: 'team@acme.test' };
     const before = Date.now();
     await captureLead({ tenant, botType: 'sales', sessionId: 's1', email: 'ana@x.com' });
     await waitForBackground();
@@ -214,7 +215,7 @@ describe('recap of the bot\'s answers', () => {
   test('a failed summary never holds up or loses the alert: it goes out without one, pointing to the dashboard', async () => {
     chat();
     generateAnswerMock.mock.mockImplementationOnce(async () => { throw new Error('LLM down'); }, 0);
-    await captureLead({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, botType: 'sales', sessionId: 's1', email: 'ana@x.com' });
+    await captureLead({ tenant: { ...TENANT, signupEmail: 'team@acme.test' }, botType: 'sales', sessionId: 's1', email: 'ana@x.com' });
     await waitForBackground();
     const alert = sendMailMock.mock.calls.map((c) => c.arguments[0]).find((m) => m.label?.startsWith('lead alert'));
     assert.ok(alert, 'a lead alert was sent');
@@ -226,7 +227,7 @@ describe('recap of the bot\'s answers', () => {
 
   test('alertTeam: false (the dashboard sandbox) sends no team alert', async () => {
     chat();
-    await captureLead({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, botType: 'sales', sessionId: 's1', email: 'ana@x.com', alertTeam: false });
+    await captureLead({ tenant: { ...TENANT, signupEmail: 'team@acme.test' }, botType: 'sales', sessionId: 's1', email: 'ana@x.com', alertTeam: false });
     await waitForBackground();
     assert.equal(sendMailMock.mock.callCount(), 1);
     assert.equal(sendMailMock.mock.calls[0].arguments[0].to, 'ana@x.com');
@@ -496,7 +497,7 @@ describe('summary prompt', () => {
 
 describe('through runTenantChat', () => {
   test('a handoff from a website visitor alerts the team once per conversation; the bookkeeping is updated', async () => {
-    const tenant = { ...TENANT, teamEmail: 'team@acme.test' };
+    const tenant = { ...TENANT, signupEmail: 'team@acme.test' };
     await runTenantChat({ tenant, body: { query: 'Can I talk to a real person?', botType: 'support' } });
     await waitForBackground();
     const alerts = () => sendMailMock.mock.calls.map((c) => c.arguments[0]).filter((m) => m.label?.startsWith('handoff alert'));
@@ -512,12 +513,12 @@ describe('through runTenantChat', () => {
   });
 
   test("the dashboard's own test chat never alerts the team", async () => {
-    await runTenantChat({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, body: { query: 'Can I talk to a real person?' }, sandbox: true });
+    await runTenantChat({ tenant: { ...TENANT, signupEmail: 'team@acme.test' }, body: { query: 'Can I talk to a real person?' }, sandbox: true });
     await waitForBackground();
     assert.equal(sendMailMock.mock.callCount(), 0);
   });
 
-  test('over SMTP: the Book-consultancy form emails the visitor and the team from connect@kgt.solutions, the team\'s replying to the visitor', async () => {
+  test('over SMTP: the team alert goes from connect@kgt.solutions, replying to the visitor; with no company mailbox the visitor gets nothing from KGT', async () => {
     const SMTP = {
       SMTP_HOST: 'smtp.office365.com', SMTP_PORT: '587', SMTP_USER: 'connect@kgt.solutions', SMTP_PASS: 'not-a-real-password',
       SMTP_FROM: 'KGT Solutions <connect@kgt.solutions>'
@@ -532,28 +533,20 @@ describe('through runTenantChat', () => {
         { sessionId: 's1', role: 'user', content: 'What plans do you have?', botType: 'sales', createdAt: new Date(1) },
         { sessionId: 's1', role: 'assistant', content: 'Starter and Pro.', botType: 'sales', answered: true, createdAt: new Date(2) }
       );
-      await submitConnectForm({ tenant: { ...TENANT, teamEmail: 'team@acme.test' }, body: { botType: 'sales', email: 'ana@x.com', message: 'How much does the Pro plan cost?', sessionId: 's1' } });
+      await submitConnectForm({ tenant: { ...TENANT, signupEmail: 'team@acme.test' }, body: { botType: 'sales', email: 'ana@x.com', message: 'How much does the Pro plan cost?', sessionId: 's1' } });
       await waitForBackground();
 
-      assert.equal(smtpSent.length, 2, smtpSent.map((m) => m.subject).join(' | '));
-      const visitor = smtpSent.find((m) => m.to.includes('ana@x.com'));
-      const team = smtpSent.find((m) => m.to.includes('team@acme.test'));
-      for (const mail of [visitor, team]) assert.equal(mail?.from, 'KGT Solutions <connect@kgt.solutions>');
-
-      assert.deepEqual(visitor.to, ['ana@x.com']);
-      assert.equal('replyTo' in visitor, false);
-      assert.equal(visitor.subject, 'Thanks for reaching out to Acme <Labs>!');
-      assert.match(visitor.text, /We've received your request! Your inquiry has been registered with Acme <Labs>, and our team will follow up with you shortly\./);
-      assert.match(visitor.text, /recap of what we covered[\s\S]*Starter and Pro\./); // what they discussed: the bot's own answers
-      assert.ok(visitor.html);
-
+      assert.equal(smtpSent.length, 1, smtpSent.map((m) => m.subject).join(' | '));
+      assert.equal(smtpSent.find((m) => m.to.includes('ana@x.com')), undefined, "the visitor thank-you never goes out from KGT's mailbox");
+      const team = smtpSent[0];
+      assert.equal(team.from, 'KGT Solutions <connect@kgt.solutions>');
       assert.deepEqual(team.to, ['team@acme.test']);
       assert.equal(team.replyTo, 'ana@x.com');
       assert.equal(team.subject, 'New Lead Captured from Sales Bot! ana@x.com');
       assert.match(team.text, /^Email: ana@x\.com$/m);
       assert.match(team.text, /^Time: .+GMT$/m);
       assert.match(team.text, /AI summary:\nIntent: Wants pricing for 40 seats/);
-      assert.ok(leads[0].confirmationSentAt instanceof Date, 'a real SMTP delivery starts the cooldown');
+      assert.equal(leads[0].confirmationSentAt ?? null, null, 'nothing was delivered, so no cooldown starts');
     } finally {
       sendMailMock.mock.mockImplementation(async () => ({ sent: true, via: 'dev-log' }));
       for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;

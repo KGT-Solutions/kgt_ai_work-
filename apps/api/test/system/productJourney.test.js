@@ -426,9 +426,9 @@ describe('system: the product journey, per bot choice', { skip: skipReason }, ()
         assert.equal((await widget(c, 'GET', '/theme')).body.voiceInputEnabled, false);
         await ws(c, 'PATCH', '/features', { voiceInputEnabled: true });
 
-        const n = await ws(c, 'PATCH', '/notifications', { teamEmail: 'sales@lumen.example' });
-        assert.deepEqual(n.body.recipients, ['sales@lumen.example']);
-        await ws(c, 'PATCH', '/notifications', { teamEmail: '' });
+        const n = await ws(c, 'GET', '/notifications');
+        assert.equal(n.status, 200);
+        assert.ok(['email-section', 'signup', 'users', 'none'].includes(n.body.source));
       });
 
       test('KGT admin console: metrics, entitlements and deactivation', async () => {

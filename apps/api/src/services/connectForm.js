@@ -109,25 +109,6 @@ async function verifiedSessionId(tenant, sessionId, botType) {
 }
 
 /**
- * Whether the visitor actually typed something in this conversation. The form
- * endpoint is public and takes any address, so the visitor confirmation (sent
- * from the tenant's own mailbox) only goes out when the submission comes from
- * a real chat: a verified session with at least one visitor turn. A script
- * that posts the form cold still gets its record saved and the team alerted,
- * but mails no stranger. Errors count as "no": the safe side for a mail trigger.
- */
-async function hasVisitorTurn(sessionId) {
-  if (!sessionId) return false;
-  try {
-    const rows = await prisma.chatMessage.findMany({ where: { sessionId, role: 'user' }, take: 1, select: { id: true } });
-    return rows.length > 0;
-  } catch (err) {
-    logger.warn(`[connectForm] visitor-turn check failed (session ${sessionId}): ${err.message}`);
-    return false;
-  }
-}
-
-/**
  * @param {{ tenant: object, body: object, sandbox?: boolean }} params
  * @returns {Promise<{ ok: true, kind: 'consultancy'|'ticket', sandbox: boolean }>}
  */
@@ -146,16 +127,16 @@ async function submitConnectForm({ tenant, body, sandbox = false }) {
 
   try {
     const sessionId = await verifiedSessionId(tenant, form.sessionId, form.botType);
-    const mayConfirm = await hasVisitorTurn(sessionId);
-    if (!mayConfirm) {
-      logger.warn(`[connectForm] ${kind} saved WITHOUT a visitor confirmation (tenant ${tenant.slug || tenant.id}): ` +
-        'no verified conversation with a visitor message, so the address is not emailed');
-    }
+    // Every submitted form gets the visitor "thank you" from the company's own
+    // mailbox (Email section), chat before it or not. The form is public, so
+    // the anti-spam guards in services/leads.js still apply: one confirmation
+    // per address per cooldown window and a per-company daily cap; with no
+    // company mailbox set up, none is sent (never from KGT's mailbox).
     if (form.botType === 'sales') {
       await captureLead({
         tenant, botType: 'sales', sessionId, email: form.email,
         name: form.name, phone: form.phone, message: form.message, source: 'consultancy_form',
-        confirm: mayConfirm
+        confirm: true
       });
     } else {
       const ticket = await fileSupportTicket({
@@ -183,12 +164,12 @@ async function submitConnectForm({ tenant, body, sandbox = false }) {
       if (claimed.count === 0) return { ok: true, kind, sandbox: false };
       // Mirror the sales path (captureLead already alerts + confirms): tell the
       // team (hourly-capped in teamAlerts.js), and send the visitor the support
-      // "request registered" email — only from a real conversation (above), at
+      // "request registered" email from the company mailbox — at
       // most one per address per cooldown window and within the tenant's daily
       // cap (services/leads.js), so the form can't flood a stranger's inbox.
       // Both fire-and-forget and never throw into the response.
       notifyTicketFiled({ tenant, ticket, botType: 'support' });
-      if (mayConfirm) confirmTicketContact({ tenant, ticket, email: form.email, sessionId });
+      confirmTicketContact({ tenant, ticket, email: form.email, sessionId });
       // Also add the visitor to the tenant's CRM as a contact (no Lead row —
       // the ticket stays a ticket). Fire-and-forget; a CRM problem never throws.
       syncTicketToCrm({ tenant, ticket });

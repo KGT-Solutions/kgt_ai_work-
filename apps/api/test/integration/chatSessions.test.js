@@ -18,10 +18,10 @@ const prisma = require('../../src/lib/prisma');
 const integrationEvents = require('../../src/services/integrationEvents');
 const { summarizeSession, endSession, claimSession } = require('../../src/services/chatSessions');
 const {
-  needsAttention, parseTeamEmail, teamRecipients, notifyIfNeedsAttention, resetAlertThrottle
+  needsAttention, teamRecipients, alertRecipients, notifyIfNeedsAttention, resetAlertThrottle
 } = require('../../src/services/teamAlerts');
 
-const TENANT = { id: 'tenant-s', slug: 'acme', name: 'Acme', industryLabel: 'Retail', teamEmail: 'team@acme.test' };
+const TENANT = { id: 'tenant-s', slug: 'acme', name: 'Acme', industryLabel: 'Retail', signupEmail: 'team@acme.test' };
 let sessions, messages, leads, users;
 /** Polls until cond() holds (up to 3s): background work, not a fixed delay, which flakes under load. */
 async function waitFor(cond) {
@@ -232,18 +232,30 @@ describe('team alerts', () => {
     assert.equal(needsAttention({ confidence: 0.1, offTopic: true }), null);
   });
 
-  test('parseTeamEmail: up to 5 valid addresses, lower-cased and de-duplicated; empty clears', () => {
-    assert.deepEqual(parseTeamEmail('A@x.com; b@x.com, a@x.com'), { ok: true, value: 'a@x.com, b@x.com' });
-    assert.deepEqual(parseTeamEmail(''), { ok: true, value: null });
-    assert.equal(parseTeamEmail('not-an-email').ok, false);
-    assert.equal(parseTeamEmail('a@x.co,b@x.co,c@x.co,d@x.co,e@x.co,f@x.co').ok, false);
-  });
-
-  test('recipients: the team email, else the signup email, else the dashboard users', async () => {
+  test('recipients: the Email-section mailbox, else the signup email, else the dashboard users', async () => {
     users = [{ email: 'owner@acme.test' }];
-    assert.deepEqual(await teamRecipients({ id: TENANT.id, teamEmail: 'a@x.com, b@x.com' }), ['a@x.com', 'b@x.com']);
-    assert.deepEqual(await teamRecipients({ id: TENANT.id, signupEmail: 'Sign@Acme.test' }), ['sign@acme.test']);
-    assert.deepEqual(await teamRecipients({ id: TENANT.id }), ['owner@acme.test']);
+    const savedOauth = prisma.tenantEmailSettings, savedSmtp = prisma.tenantSmtpConfig;
+    let oauthRow = null, smtpRow = null;
+    prisma.tenantEmailSettings = { findUnique: async () => oauthRow };
+    prisma.tenantSmtpConfig = { findUnique: async () => smtpRow };
+    try {
+      const t = { id: TENANT.id, signupEmail: 'Sign@Acme.test' };
+      assert.deepEqual(await alertRecipients(t), { recipients: ['sign@acme.test'], source: 'signup' });
+      assert.deepEqual(await teamRecipients({ id: TENANT.id }), ['owner@acme.test']);
+
+      smtpRow = { isEnabled: true, smtpHost: 'smtp.gmail.com', smtpPass: 'sealed', smtpFrom: 'Acme Help <Help@Acme.test>', smtpUser: 'u@acme.test' };
+      assert.deepEqual(await alertRecipients(t), { recipients: ['help@acme.test'], source: 'email-section' });
+      smtpRow = { ...smtpRow, isEnabled: false };
+      assert.deepEqual(await teamRecipients(t), ['sign@acme.test'], 'a disabled SMTP is not the mailbox');
+
+      smtpRow = { ...smtpRow, isEnabled: true };
+      oauthRow = { provider: 'google', refreshToken: 'sealed', authMode: 'own_client', clientId: 'sealed', clientSecret: 'sealed', oauthEmail: 'Owner@Gmail.test' };
+      assert.deepEqual(await teamRecipients(t), ['owner@gmail.test'], 'a connected account wins over SMTP, as in the mailer');
+      oauthRow = { ...oauthRow, refreshToken: null };
+      assert.deepEqual(await teamRecipients(t), ['help@acme.test'], 'a broken connection falls back to SMTP');
+    } finally {
+      prisma.tenantEmailSettings = savedOauth; prisma.tenantSmtpConfig = savedSmtp;
+    }
   });
 
   test('a handoff sends one alert (visitor text HTML-escaped); the same conversation is then throttled', async () => {

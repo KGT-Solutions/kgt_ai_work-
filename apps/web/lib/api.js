@@ -391,9 +391,8 @@ function workspace(base, auth) {
     // Conversations where a bot missed (under 25% confidence, or no knowledge-base answer), each with its question:
     // { below, totalSessions, totalWeakAnswers, sessions, nextPage }
     listImprovements: ({ botType = 'all', page = 0 } = {}) => r(`/improvements?botType=${enc(botType)}&page=${page}`),
-    // Who gets lead and needs-attention alerts: { teamEmail, recipients }
+    // Who gets lead, ticket and handoff alerts (read-only): { recipients, source }
     getNotifications: () => r('/notifications'),
-    updateNotifications: (teamEmail) => r('/notifications', { method: 'PATCH', body: { teamEmail } }),
     getUsage: () => r('/usage'),
     getDailyUsage: (days = 30) => r(`/usage/daily?days=${days}`),
     // "When visitors chat": questions by weekday × hour. tz = the browser's zone,
