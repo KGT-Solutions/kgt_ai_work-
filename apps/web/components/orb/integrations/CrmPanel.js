@@ -1,108 +1,159 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Button, Field, Select, Toast } from '..';
+import { Button, Field, Toast } from '..';
 import { QK, useCrmStatus } from '../queries';
-import { Activity } from './util';
+import {
+  ActivityList, ConnectionSummary, CopyValue, FormError, Notice, RegionSelect, SecretInput, StatusBadge, Steps, TextInput,
+  publicUrl, regionConsoleUrl, useFormError
+} from './integrationKit';
 
-// Zoho CRM — drawer panel (Orb translation of workspace/CrmIntegrations). Connect
-// links the tenant's Zoho so captured leads mirror in and status changes mirror
-// back. The browser never sees OAuth tokens: "Connect" sends the user to Zoho's
-// consent screen (authUrl), the callback returns ?crm=connected to /integrations
-// (handled by the directory). Status is the shared QK.crm query.
+// Zoho CRM — drawer panel, bring-your-own-key (Orb translation of the dashboard
+// CrmIntegrations). The company creates a Self Client in ITS OWN Zoho API Console
+// and pastes its Client ID, Client Secret and a one-time Code. KGT exchanges the
+// code with Zoho once, stores the result encrypted for this company only and
+// never shows it again. Lead status changes come back through the company's own
+// webhook address. Wired to ws.connectCrm({ clientId, clientSecret, code, region })
+// / disconnectCrm; status is the shared QK.crm query.
 
-const REGION_LABELS = {
-  in: 'India (.in)', com: 'Global (.com)', eu: 'Europe (.eu)', au: 'Australia (.au)',
-  jp: 'Japan (.jp)', ca: 'Canada (.ca)', sa: 'Saudi Arabia (.sa)'
-};
-const OP_LABEL = { 'lead.upsert': 'Lead synced', 'note.attach': 'Note attached', 'webhook.status': 'Status update' };
+const BLANK = { clientId: '', clientSecret: '', code: '' };
 
 export default function CrmPanel({ ws }) {
   const qc = useQueryClient();
-  const { data: status, isLoading, refetch } = useCrmStatus();
+  const { data: status, isLoading } = useCrmStatus();
   const [region, setRegion] = useState('in');
-  const [connecting, setConnecting] = useState(false);
-  const [disconnecting, setDisconnecting] = useState(false);
+  const [form, setForm] = useState(BLANK);
+  const [formOpen, setFormOpen] = useState(false);
+  const [busy, setBusy] = useState(null); // 'connect' | 'disconnect'
+  const [note, setNote] = useState(null);
+  const [activityKey, setActivityKey] = useState(0);
   const [toast, setToast] = useState(null);
+  const { error, fail, clear, bad } = useFormError();
 
   useEffect(() => { if (status?.region) setRegion(status.region); }, [status?.region]);
 
-  const connect = async () => {
-    setConnecting(true);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const bumpActivity = () => setActivityKey((k) => k + 1);
+
+  const connect = async (e) => {
+    e?.preventDefault();
+    setBusy('connect');
+    clear();
+    setNote(null);
     try {
-      const r = await ws.connectCrm(region);
-      if (r?.authUrl) { window.location.href = r.authUrl; return; } // leave the SPA for Zoho's consent screen
-      setToast({ message: 'Zoho CRM connected.' });
-      qc.invalidateQueries({ queryKey: QK.crm });
-    } catch (e) { setToast({ message: e.message }); } finally { setConnecting(false); }
+      const s = await ws.connectCrm({ clientId: form.clientId.trim(), clientSecret: form.clientSecret.trim(), code: form.code.trim(), region });
+      qc.setQueryData(QK.crm, s); // instant update (tile + drawer share this)
+      setForm(BLANK);
+      setFormOpen(false);
+      setToast({ message: `Zoho CRM connected${s.accountLabel ? ` to ${s.accountLabel}` : ''}.` });
+    } catch (err) { fail(err); } finally { setBusy(null); bumpActivity(); }
   };
 
   const disconnect = async () => {
-    setDisconnecting(true);
-    try { await ws.disconnectCrm(); setToast({ message: 'Zoho CRM disconnected.' }); qc.invalidateQueries({ queryKey: QK.crm }); }
-    catch (e) { setToast({ message: e.message }); } finally { setDisconnecting(false); }
+    setBusy('disconnect');
+    try {
+      const r = await ws.disconnectCrm();
+      setToast({ message: 'Zoho CRM disconnected.' });
+      setNote(r?.note || null);
+      qc.invalidateQueries({ queryKey: QK.crm });
+    } catch (err) { setToast({ message: err.message }); } finally { setBusy(null); bumpActivity(); }
   };
 
   if (isLoading || !status) return <div className="h-40 animate-pulse rounded-xl bg-orb-subtle" />;
 
   const connected = !!status.connected;
-  const serverManaged = !!status.serverManaged;
-  const regions = status.regions?.length ? status.regions : Object.keys(REGION_LABELS);
-  const regionLocked = connected || serverManaged;
+  const blockedBy = status.blockedBy || null;
+  const showForm = !connected || formOpen;
+  const consoleUrl = regionConsoleUrl(status, region);
+  const webhook = publicUrl(status.statusWebhookPath);
+  const ready = form.clientId.trim() && form.clientSecret.trim() && form.code.trim();
+  const link = 'text-orb-blue hover:underline';
 
   return (
     <div className="flex flex-col gap-5">
-      {!status.configured && (
-        <div className="rounded-[10px] bg-orb-subtle px-3.5 py-3 orb-small text-orb-secondary">
-          Zoho isn’t set up on this server yet. Ask your KGT administrator to configure the Zoho OAuth app, then connect from here.
-        </div>
-      )}
-      {connected && !status.syncEnabled && (
-        <div className="rounded-[10px] bg-orb-subtle px-3.5 py-3 orb-small text-orb-secondary">
-          Connected. Automatic lead sync is currently turned off platform-wide — inbound status updates still apply, and outbound sync starts as soon as it’s enabled.
-        </div>
-      )}
-
-      <Field
-        label="Zoho data centre (region)"
-        helper={serverManaged
-          ? 'Set by your server configuration — the account is linked to this data centre.'
-          : 'Match the domain where your Zoho account lives, e.g. zoho.in for Indian accounts.'}>
-        <Select fullWidth value={region} onChange={(e) => setRegion(e.target.value)}
-          options={regions.map((r) => ({ value: r, label: REGION_LABELS[r] || r }))}
-          className={regionLocked ? 'pointer-events-none opacity-60' : ''} />
-      </Field>
-
-      <div>
-        {connected ? (
-          <Button size="md" variant="secondary" onClick={disconnect} disabled={disconnecting}>
-            {disconnecting ? 'Disconnecting…' : 'Disconnect'}
-          </Button>
-        ) : (
-          <Button size="md" variant="primary" onClick={connect} disabled={connecting || !status.configured}
-            className={connecting || !status.configured ? 'opacity-45' : ''}>
-            {connecting ? 'Redirecting…' : 'Connect Zoho CRM'}
-          </Button>
-        )}
-        {!connected && (
-          <p className="mt-3 orb-small text-orb-secondary">
-            {serverManaged
-              ? 'This server has Zoho credentials ready — connecting links your workspace in one click. Tokens are stored encrypted and never shown in the console.'
-              : 'You’ll be taken to Zoho to grant access, then returned here. Tokens are stored encrypted and are never shown in the console.'}
-          </p>
-        )}
+      <div className="flex items-center justify-between gap-3">
+        <p className="orb-small text-orb-secondary">Uses a Self Client from your own Zoho account.</p>
+        <StatusBadge status={status} />
       </div>
 
-      <Activity
-        title="Recent sync activity"
-        logs={status.recentLogs || []}
-        connected={connected}
-        emptyConnected="No syncs yet. Activity appears here as leads are captured and statuses change."
-        emptyDisconnected="Connect your account to start syncing leads."
-        onRefresh={() => refetch()}
-        renderPrimary={(log) => (
-          <>{OP_LABEL[log.operation] || log.operation}<span className="text-orb-tertiary"> · {log.direction === 'inbound' ? 'from Zoho' : 'to Zoho'}</span></>
-        )}
-      />
+      {!connected && blockedBy && (
+        <Notice>HubSpot is connected. A workspace uses one CRM at a time — disconnect HubSpot first to use Zoho CRM.</Notice>
+      )}
+      {connected && status.syncEnabled === false && (
+        <Notice>Connected. Sending leads is switched off on this server right now; status changes from Zoho still apply.</Notice>
+      )}
+      {note && <Notice>{note}</Notice>}
+
+      <ConnectionSummary status={status}>
+        {status.regionLabel && <p>Data centre: {status.regionLabel}</p>}
+      </ConnectionSummary>
+
+      {connected && (
+        <div className="flex flex-wrap gap-2">
+          {!formOpen && <Button size="md" variant="secondary" onClick={() => { clear(); setFormOpen(true); }}>Reconnect with a new code</Button>}
+          <Button size="md" variant="secondary" onClick={disconnect} disabled={!!busy}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect'}</Button>
+        </div>
+      )}
+
+      {showForm && !blockedBy && (
+        <form onSubmit={connect} className="flex flex-col gap-4 rounded-xl border border-orb-hairline bg-orb-subtle/40 p-4">
+          <Field label="Zoho data centre" helper="The one in your Zoho address, e.g. zoho.in means India.">
+            <RegionSelect value={region} onChange={(e) => setRegion(e.target.value)}
+              options={status.regionOptions} regions={status.regions} invalid={bad('region')} disabled={busy === 'connect'} />
+          </Field>
+
+          <div>
+            <p className="mb-2 orb-body-strong text-orb-ink">Set up in Zoho (~3 min)</p>
+            <Steps steps={[
+              <>In the <a className={link} href={consoleUrl} target="_blank" rel="noreferrer">Zoho API Console</a>, add a <b>Self Client</b>.</>,
+              <>Copy its <b>Client ID</b> and <b>Client Secret</b> below.</>,
+              <><b>Generate Code</b>: paste the scope, pick <b>{status.codeDuration || '10 minutes'}</b>, Create, copy the code.</>,
+              <>Paste the code and <b>Connect</b> within {status.codeDuration || '10 minutes'}.</>
+            ]} />
+          </div>
+          <CopyValue label="Scope (paste into Zoho exactly)" value={status.scopeString} />
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Client ID">
+              <TextInput value={form.clientId} onChange={set('clientId')} placeholder="1000.…" invalid={bad('clientId')} disabled={busy === 'connect'} />
+            </Field>
+            <Field label="Client Secret">
+              <SecretInput value={form.clientSecret} onChange={set('clientSecret')} placeholder="••••••••" invalid={bad('clientSecret')} disabled={busy === 'connect'} />
+            </Field>
+          </div>
+          <Field label="Code" helper="Works once and only for a few minutes. If it expires, generate a new one.">
+            <SecretInput value={form.code} onChange={set('code')} placeholder="1000.…" invalid={bad('code')} disabled={busy === 'connect'} />
+          </Field>
+
+          <FormError error={error}>
+            {(error?.code === 'code_expired' || error?.code === 'no_refresh_token') && (
+              <> <a className="underline" href={consoleUrl} target="_blank" rel="noreferrer">Generate a new code</a>.</>
+            )}
+          </FormError>
+          <div className="flex gap-2">
+            <Button type="submit" size="md" variant="primary" disabled={!ready || !!busy} className={!ready || !!busy ? 'opacity-45' : ''}>
+              {busy === 'connect' ? 'Connecting…' : connected ? 'Reconnect' : 'Connect Zoho CRM'}
+            </Button>
+            {connected && <Button size="md" variant="secondary" onClick={() => { setFormOpen(false); setForm(BLANK); clear(); }}>Cancel</Button>}
+          </div>
+          <p className="orb-small text-orb-tertiary">Stored encrypted for your workspace only. KGT staff can&apos;t see or change it.</p>
+        </form>
+      )}
+
+      {connected && webhook && (
+        <div className="flex flex-col gap-2 border-t border-orb-hairline pt-5">
+          <p className="orb-body-strong text-orb-ink">Optional: status changes back from Zoho</p>
+          <Steps steps={[
+            <>Zoho CRM → <b>Setup → Webhooks</b>: <b>POST</b> to the URL below, module <b>Leads</b>.</>,
+            <>Body: <code>recordId</code>=Lead Id, <code>status</code>=Lead Status, <code>email</code>=Email.</>,
+            <>Add a Leads <b>Workflow Rule</b> (on status change) that calls it.</>
+          ]} />
+          <CopyValue label="Webhook URL" value={webhook} secret hint="Unique to your workspace and works only for it. Keep it private." />
+        </div>
+      )}
+
+      <div className="border-t border-orb-hairline pt-5">
+        <ActivityList ws={ws} integration="zoho_crm" limit={5} title="Recent Zoho CRM activity" compact refreshKey={activityKey} />
+      </div>
 
       <Toast open={!!toast} message={toast?.message} onClose={() => setToast(null)} />
     </div>

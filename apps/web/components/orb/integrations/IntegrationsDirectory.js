@@ -41,14 +41,17 @@ function summarise(id, q) {
   switch (id) {
     case 'crm':
     case 'hubspot':
+      // BYOK: status carries status/statusLabel; no server "configured" gate.
+      if (d.status === 'needs_attention') return { label: d.statusLabel || 'Needs attention', tone: 'yellow' };
       if (d.connected) return { label: 'Connected', tone: 'blue' };
       if (id === 'hubspot' && d.blockedBy) return { label: 'Zoho in use', tone: 'neutral' };
-      if (!d.configured) return { label: 'Not available', tone: 'neutral' };
       return { label: 'Not connected', tone: 'neutral' };
     case 'helpdesk':
+      if (d.status === 'needs_attention') return { label: d.statusLabel || 'Needs attention', tone: 'yellow' };
       if (!d.connected) return { label: 'Not connected', tone: 'neutral' };
       return d.isEnabled ? { label: 'Active', tone: 'blue' } : { label: 'Paused', tone: 'yellow' };
     case 'sheets':
+      if (d.status === 'needs_attention') return { label: d.statusLabel || 'Needs attention', tone: 'yellow' };
       if (!d.connected) return { label: 'Not connected', tone: 'neutral' };
       return d.enabled ? { label: 'Syncing', tone: 'blue' } : { label: 'Connected', tone: 'blue' };
     case 'webhooks': {
